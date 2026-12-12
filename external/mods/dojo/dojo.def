@@ -479,7 +479,7 @@ success.text.text = "SUCCESS"
 success.text.offset = 0,0
 success.text.font = 4,0,0, 255, 100, 100
 success.text.displaytime = 70
-success.text.scale = 3,3
+success.text.scale = 2,2
 success.text.font.height = -1
 
 success.bg.offset = 0, 0
@@ -516,7 +516,7 @@ allclear.text.text = "ALL CLEAR"
 allclear.text.offset = 0,0
 allclear.text.font = 4,0,0, 255, 100, 100
 allclear.text.displaytime	= 70
-allclear.text.scale	= 3,3
+allclear.text.scale	= 2,2
 allclear.text.font.height = -1
 
 allclear.bg.offset = 0, 0
@@ -560,7 +560,7 @@ instructions.snd = -1,0
 instructions.overlay.visible = true
 instructions.overlay.window = -640,-360, 640,360
 instructions.overlay.col = 0, 0, 0
-instructions.overlay.alpha = 0, 160
+instructions.overlay.alpha = 0, 80
 instructions.overlay.layerno = 2
 
 instructions.bg.offset = 0,0
@@ -584,7 +584,7 @@ instructions.text.font.height = -1
 instructions.text.drawspeed = 1
 instructions.text.layerno = 2
 
-instructions.page.offset = 380,170
+instructions.page.offset = 380,300
 instructions.page.font = 1,0,-1, 190, 190, 190
 instructions.page.scale = 2,2
 instructions.page.font.height = -1
@@ -595,13 +595,13 @@ instructions.page.snd = -1,0
 instructions.portrait.source = "char" ; valid options are "system" or "char"
 instructions.portrait.spr = 9000,1
 instructions.portrait.anim = -1
-instructions.portrait.offset = -620,-110
+instructions.portrait.offset = -600,-110
 instructions.portrait.window = 0,0, 0,0
 instructions.portrait.facing = 1
-instructions.portrait.scale = 1.5,1.5
+instructions.portrait.scale = 1,1
 instructions.portrait.layerno = 2
 
-instructions.prompt.offset = 0,170
+instructions.prompt.offset = 0,300
 instructions.prompt.font = 1,0,0, 255, 255, 255
 instructions.prompt.scale = 2,2
 instructions.prompt.font.height = -1
