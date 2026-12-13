@@ -34,7 +34,8 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
 - Persistent progress. Per-character progress (cleared status and best times) is saved and keyed so that it is resilient to changes in trials and tutorial definition files. Also logs clearing time for the included Speedrun mode.
 - Configurable Select screen. Trials Mode ships a selection menu that appears either right after stage select or just before the fight begins. Trials and lessons can optionally be grouped into chapters (Basics, Combos, Defence...), which the player cycles through and which track a cleared tally per chapter.
 
-> [!NOTE] AI Use Disclosure
+## AI Use Disclosure
+> [!NOTE] 
 > This project was completely handwritten prior to version 0.99.5.
 > From the next version on, AI tools were used extensively to refactor code, maintain and improve documentation, and implement new features.
 > AI was also used in the generation of the Ikemen GO Dojo Mode logo.
@@ -43,6 +44,7 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
 - [Overview](#overview)
 - [Preview](#preview)
 - [Features](#features)
+- [AI Use Disclosure](#ai-use-disclosure)
 - [Contents](#contents)
 - [Installation](#installation)
   - [Package contents](#package-contents)
