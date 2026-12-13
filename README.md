@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://github.com/user-attachments/assets/b2d52969-1f5e-40f9-b874-c5b130b117cf" alt="Ikemen GO Trials Mode Logo" width="240" />
+<img src="https://private-user-images.githubusercontent.com/76234389/739994453-abab26bf-0c8c-4e59-b6cf-ae59262cebb4.webp?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3OTcxMjY0MTQsIm5iZiI6MTc5NzEyNjExNCwicGF0aCI6Ii83NjIzNDM4OS83Mzk5OTQ0NTMtYWJhYjI2YmYtMGM4Yy00ZTU5LWI2Y2YtYWU1OTI2MmNlYmI0LndlYnA_WC1BbXotQWxnb3JpdGhtPUFXUzQtSE1BQy1TSEEyNTYmWC1BbXotQ3JlZGVudGlhbD1BS0lBVkNPRFlMU0E1M1BRSzRaQSUyRjIwMjYxMjEzJTJGdXMtZWFzdC0xJTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MTIxM1QwMTQxNTRaJlgtQW16LUV4cGlyZXM9MzAwJlgtQW16LVNpZ25hdHVyZT02ZjE5NDJlZTc5NGNiYjNmNTgyZTk5Y2FiMTA1ZTQwZjVkMGZmOTJiYmEzYTE2MjJkOTE0ODI4YjhkNzBkOTVjJlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZyZXNwb25zZS1jb250ZW50LXR5cGU9aW1hZ2UlMkZ3ZWJwIn0.VSfUv5Z6IRlE1FRqstomJNZa-CN7GWWmUlR2nNOu4JU" alt="Ikemen GO Dojo Mode Logo" width="240" />
 
 ---
 
@@ -33,6 +33,11 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
 - Trials and lessons can be displayed as a vertical readout (step text plus input glyphs) and a horizontal readout in the style of KOF XIV.
 - Persistent progress. Per-character progress (cleared status and best times) is saved and keyed so that it is resilient to changes in trials and tutorial definition files. Also logs clearing time for the included Speedrun mode.
 - Configurable Select screen. Trials Mode ships a selection menu that appears either right after stage select or just before the fight begins. Trials and lessons can optionally be grouped into chapters (Basics, Combos, Defence...), which the player cycles through and which track a cleared tally per chapter.
+
+> [!NOTE] AI Use Disclosure
+> This project was completely handwritten prior to version 0.99.5.
+> From the next version on, AI tools were used extensively to refactor code, maintain and improve documentation, and implement new features.
+> AI was also used in the generation of the Ikemen GO Dojo Mode logo.
 
 ## Contents
 - [Overview](#overview)
@@ -611,6 +616,6 @@ A few conventions apply throughout:
 - **Pause-menu sounds.** The pause menu's own sounds (`cursor.move`, `cursor.done`, `enter`, `cancel`) always come from the screenpack's pause menu section and `system.snd`, so the list answers like every other menu.
 
 ## License
-GNU LGPL v2.1. See `LICENSE`.
+Public domain, under the Unlicense. See `LICENSE`. Versions released before the license change remain available under the GNU LGPL v2.1.
 
 Module developed by two4teezee.
