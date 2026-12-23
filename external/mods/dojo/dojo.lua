@@ -46,6 +46,22 @@ dojo.ini = cfgok and cfg or {}
 if type(dojo.ini.Options) ~= 'table' then dojo.ini.Options = {} end
 if type(dojo.ini.Config) ~= 'table' then dojo.ini.Config = {} end
 if type(dojo.ini.Modes) ~= 'table' then dojo.ini.Modes = {} end
+if type(dojo.ini.Gating) ~= 'table' then dojo.ini.Gating = {} end
+
+-- Every true/false setting is read here: true/yes/1/on and false/no/0/off in any case, booleans as they
+-- are. Anything else, or nothing at all, is the caller's default.
+local function f_bool(v, default)
+	if type(v) == 'boolean' then
+		return v
+	end
+	local s = tostring(v or ''):lower():match('^%s*(.-)%s*$')
+	if s == 'true' or s == 'yes' or s == '1' or s == 'on' then
+		return true
+	elseif s == 'false' or s == 'no' or s == '0' or s == 'off' then
+		return false
+	end
+	return default
+end
 
 local function f_cfgPath(key)
 	local v = dojo.ini.Config[key]
@@ -107,21 +123,9 @@ dojo.t_tracks = {
 	combined = {profile = 'tutorial', itemname = 'combinedtutorial', key = 'CombinedTutorial', legacy = 'tutorial'},
 }
 
--- [Modes] switch: 0/false/no/off disables a track; anything else, or absent, enables it.
-local function f_switchOn(v)
-	if v == nil then
-		return true
-	end
-	local s = tostring(v):lower():match('^%s*(.-)%s*$')
-	return not (s == '0' or s == 'false' or s == 'no' or s == 'off')
-end
--- [Gating]: on opens a source's files one entry at a time, each locked until the one before it is cleared.
-if type(dojo.ini.Gating) ~= 'table' then dojo.ini.Gating = {} end
-function dojo.f_gatingOn(key)
-	return dojo.ini.Gating[key] ~= nil and f_switchOn(dojo.ini.Gating[key])
-end
+-- [Modes] switch: off disables a track; anything else, or absent, enables it.
 for _, t in pairs(dojo.t_tracks) do
-	t.enabled = f_switchOn(dojo.ini.Modes[t.key])
+	t.enabled = f_bool(dojo.ini.Modes[t.key], true)
 	if t.enabled then
 		dojo.t_profiles[t.profile].enabled = true
 	end
@@ -148,9 +152,6 @@ end
 local opts = dojo.t_profiles.trials.opts
 dojo.track = 'trials'
 dojo.profile = dojo.t_profiles.trials
-dojo.dummyPath = dojo.profile.dummyPath
-dojo.stagePath = dojo.profile.stagePath
-dojo.playerCharPath = dojo.profile.playerCharPath
 
 -- True while the engine is running one of this module's modes (select screen, match, pause menu).
 function dojo.f_inMode()
@@ -206,27 +207,23 @@ function dojo.f_loadProgress(p)
 	return t
 end
 
--- Loaded per profile when the module builds them (f_buildProfile), and swapped in by f_useProfile.
-dojo.progressPath = dojo.profile.progressPath
-dojo.progress = f_emptyProgress()
-
+-- dojo.profile.progress is loaded when the profile is built (f_buildProfile).
 local function f_saveProgress()
 	-- Write the file ourselves if jsonEncode returns a string instead of writing it.
-	local ok, err = pcall(jsonEncode, dojo.progress, dojo.progressPath)
+	local ok, err = pcall(jsonEncode, dojo.profile.progress, dojo.profile.progressPath)
 	if ok then
 		return
 	end
-	local ok2, str = pcall(jsonEncode, dojo.progress)
+	local ok2, str = pcall(jsonEncode, dojo.profile.progress)
 	if ok2 and type(str) == 'string' then
-		main.f_fileWrite(dojo.progressPath, str)
+		main.f_fileWrite(dojo.profile.progressPath, str)
 		return
 	end
-	print('Dojo: could not write ' .. dojo.progressPath .. ' (' .. tostring(err) .. ').')
+	print('Dojo: could not write ' .. dojo.profile.progressPath .. ' (' .. tostring(err) .. ').')
 end
 
 function dojo.f_clearProgress()
-	dojo.progress = f_emptyProgress()
-	dojo.profile.progress = dojo.progress
+	dojo.profile.progress = f_emptyProgress()
 	f_saveProgress()
 	dojo.selectDirty = true
 end
@@ -236,7 +233,7 @@ function dojo.f_clearCharProgress(ref)
 	if key == nil then
 		return false
 	end
-	dojo.progress.chars[key] = nil
+	dojo.profile.progress.chars[key] = nil
 	f_saveProgress()
 	dojo.selectDirty = true
 	return true
@@ -290,13 +287,13 @@ local function f_charProgress(create, ref)
 	if key == nil then
 		return nil
 	end
-	local t = dojo.progress.chars[key]
+	local t = dojo.profile.progress.chars[key]
 	if t == nil then
 		if not create then
 			return nil
 		end
 		t = {}
-		dojo.progress.chars[key] = t
+		dojo.profile.progress.chars[key] = t
 	end
 	local b = dojo.profile.bucket
 	if type(t[b]) ~= 'table' then t[b] = {} end
@@ -305,13 +302,13 @@ local function f_charProgress(create, ref)
 end
 
 local function f_systemProgress(create, file)
-	local t = dojo.progress.system[file]
+	local t = dojo.profile.progress.system[file]
 	if t == nil then
 		if not create then
 			return nil
 		end
 		t = {}
-		dojo.progress.system[file] = t
+		dojo.profile.progress.system[file] = t
 	end
 	local b = dojo.profile.bucket
 	if type(t[b]) ~= 'table' then t[b] = {} end
@@ -372,7 +369,7 @@ end
 
 function dojo.f_speedrunRecord()
 	if dojo.track == 'game' then
-		return dojo.progress.game.speedrun
+		return dojo.profile.progress.game.speedrun
 	end
 	local t = f_charProgress(false)
 	if t == nil then
@@ -404,7 +401,7 @@ function dojo.f_recordClear(index, ticks)
 end
 
 function dojo.f_recordSpeedrun(ticks)
-	local t = dojo.track == 'game' and dojo.progress.game or f_charProgress(true)
+	local t = dojo.track == 'game' and dojo.profile.progress.game or f_charProgress(true)
 	if t == nil then
 		return
 	end
@@ -533,14 +530,10 @@ local function f_trimforchar(line, char, when)
 end
 
 local function f_str2boolean(str)
-	-- converts a table of "true" and "false" strings to bool
+	-- converts a table of true/false strings to bool
     local bool = {}
 	for x = 1, #str, 1 do
-		if string.lower(str[x]) == "true" then
-			bool[x] = true
-		else
-			bool[x] = false
-		end
+		bool[x] = f_bool(str[x], false)
 	end
     return bool
 end
@@ -552,51 +545,6 @@ local function f_str2number(str)
 		array[x] = tonumber(str[x])
 	end
     return array
-end
-
-local function f_collectCompatKeys(node, path, aliases)
-	if type(node) ~= 'table' then
-		if #path > 0 then
-			aliases[table.concat(path, '.')] = node
-			aliases[table.concat(path, '_')] = node
-		end
-		return
-	end
-	local hasStringKeys = false
-	for k in pairs(node) do
-		if type(k) == 'string' then
-			hasStringKeys = true
-			break
-		end
-	end
-	if not hasStringKeys then
-		if #path > 0 then
-			aliases[table.concat(path, '.')] = node
-			aliases[table.concat(path, '_')] = node
-		end
-		return
-	end
-	for k, v in pairs(node) do
-		if type(k) == 'string' then
-			path[#path + 1] = k
-			f_collectCompatKeys(v, path, aliases)
-			path[#path] = nil
-		end
-	end
-end
-
-local function f_buildCompatConfig(root)
-	if type(root) ~= 'table' then
-		return root
-	end
-	local aliases = {}
-	f_collectCompatKeys(root, {}, aliases)
-	for k, v in pairs(aliases) do
-		if root[k] == nil then
-			root[k] = v
-		end
-	end
-	return root
 end
 
 -- Old dojo.def spellings mapped onto the neutral names; existing neutral keys win, from must never equal to.
@@ -714,15 +662,12 @@ local function f_prepareUI(p)
 			print('Dojo: ' .. path .. ' has no [' .. sec:gsub('_', ' ') .. '] section; the ' .. p.label .. ' UI falls back to defaults.')
 		end
 	end
-	root = f_buildCompatConfig(root)
 	local o = p.opts
 	root.layout = tostring(o.Layout):lower() == 'horizontal' and 'horizontal' or 'vertical'
-	root.resetonsuccess = o.ResetOnSuccess == true
+	root.resetonsuccess = f_bool(o.ResetOnSuccess, false)
 	if type(root.textbox) ~= 'table' then root.textbox = {} end
 	if o.Textboxes ~= nil then
-		local visible = tostring(o.Textboxes):lower() ~= 'hide'
-		root.textbox_visible = visible
-		root.textbox.visible = visible
+		root.textbox.visible = tostring(o.Textboxes):lower() ~= 'hide'
 	end
 	if type(root.localcoord) ~= 'table' then
 		root.localcoord = {320, 240}
@@ -874,8 +819,6 @@ function text:create(t)
 	return t
 end
 
-text.new = text.create
-
 --update text
 function text:update(t)
 	if type(t) == "table" then
@@ -1024,7 +967,6 @@ local function f_charRefFor(path, what)
 	end
 	return main.t_charDef[key]
 end
-dojo.f_charRefFor = f_charRefFor
 
 -- Resolve a lesson stage into a stage ref; nil when blank or unloadable.
 local function f_stageRefFor(path, what)
@@ -1043,9 +985,8 @@ end
 
 -- Resolve every forced Game Tutorial P1, P2 and stage (TutorialPlayerChar, each playerchar / dummychar / stage) on entering the track.
 local function f_resolvePlayerChars()
-	dojo.playerRef = f_charRefFor(dojo.playerCharPath, 'TutorialPlayerChar')
+	dojo.playerRef = f_charRefFor(dojo.profile.playerCharPath, 'TutorialPlayerChar')
 	if dojo.playerRef == nil then
-		dojo.playerCharPath = ''
 		dojo.profile.playerCharPath = ''
 	end
 	for _, l in ipairs(dojo.systemLessons) do
@@ -1085,7 +1026,7 @@ local function f_setupMode(track)
 	--main.lifebar.p2ailevel = true
 	main.motif.dialogue = false
 	main.roundTime = -1
-	if dojo.stagePath == '' then
+	if dojo.profile.stagePath == '' then
 		main.stageMenu = true
 	end
 	main.teamMenu[1].ratio = false
@@ -1108,7 +1049,7 @@ end
 -- Select screen picks P1, and P2 unless the profile forces a dummy.
 local function f_selectScreenTrack(track)
 	f_setupMode(track)
-	dojo.dummyRef = f_charRefFor(dojo.dummyPath, dojo.profile.dummyKey)
+	dojo.dummyRef = f_charRefFor(dojo.profile.dummyPath, dojo.profile.dummyKey)
 	if dojo.dummyRef ~= nil then
 		main.forceChar[2] = {dojo.dummyRef}
 	end
@@ -1134,7 +1075,7 @@ end
 dojo.t_tracks.game.start = function()
 	f_setupMode('game')
 	f_resolvePlayerChars()
-	dojo.dummyRef = f_charRefFor(dojo.dummyPath, 'TutorialDummy')
+	dojo.dummyRef = f_charRefFor(dojo.profile.dummyPath, 'TutorialDummy')
 	main.selectMenu[1] = dojo.playerRef == nil
 	if main.selectMenu[1] then
 		if dojo.dummyRef ~= nil then
@@ -1309,14 +1250,8 @@ for _, layout in ipairs({'vertical', 'horizontal'}) do
 	if layout == 'horizontal' then g.align = 1 end
 end
 
--- Hand the normalized values to the flat compat aliases the select screen reads.
-do
-	local fx = f_palfxDefaults(f_node(ui, 'selscreenpalfx'))
-	for _, k in ipairs({'add', 'mul', 'sinadd', 'invertall', 'color'}) do
-		ui['selscreenpalfx.' .. k] = fx[k]
-		ui['selscreenpalfx_' .. k] = fx[k]
-	end
-end
+-- The palfx the select screen grays portraits with.
+f_palfxDefaults(f_node(ui, 'selscreenpalfx'))
 end
 
 --;===========================================================
@@ -1580,7 +1515,6 @@ local lessonsExist = false
 
 function dojo.f_initData()
 	dojo.data = {
-		lessonsExist = true,
 		initialized = false,
 		wasPaused = false,
 		autoadvance = true,
@@ -2102,7 +2036,7 @@ function dojo.f_drawer()
 			local drawtothisstep = #dojo.data.lessons[ct].steps
 
 			-- Draw the textbox when shown and present, shrinking the step window to fit.
-			if dojo.ui.textbox_visible == true and dojo.data.lessons[ct].textbox ~= '' then
+			if dojo.ui.textbox.visible == true and dojo.data.lessons[ct].textbox ~= '' then
 				windowYrange = dojo.draw[layout].windowYrangeWtext
 				windowXrange = dojo.draw[layout].windowXrangeWtext
 
@@ -2148,16 +2082,12 @@ textboxwindow4 = dojo.mtlcy
 				dojo.draw.textbox_title:update({text = trtext})
 				dojo.draw.textbox_title:draw()
 
-				if not dojo.draw.draw_textbox_text then
-					dojo.data.lessons[ct].textcnt = dojo.data.lessons[ct].textcnt + 1
-				end
-				
 		if motif.Fnt[dojo.draw.textbox_text.font] ~= nil then
 			textImgSetFont(dojo.draw.textbox_text.ti, motif.Fnt[dojo.draw.textbox_text.font])
 		end
 
-	textboxtext_offset1 = textboxwindow1 + dojo.ui.textbox_text_window[1] + dojo.ui.textbox_text_offset[1]
-	textboxtext_offset2 = textboxwindow2 + dojo.ui.textbox_text_window[2] + dojo.ui.textbox_text_offset[2]
+	textboxtext_offset1 = textboxwindow1 + dojo.ui.textbox.text.window[1] + dojo.ui.textbox.text.offset[1]
+	textboxtext_offset2 = textboxwindow2 + dojo.ui.textbox.text.window[2] + dojo.ui.textbox.text.offset[2]
 
 		textImgSetText(dojo.draw.textbox_text.ti,string.format(dojo.data.lessons[ct].textbox, main.f_countSubstring(dojo.data.lessons[ct].textbox, '_')))
 		textImgSetPos(dojo.draw.textbox_text.ti, math.floor(textboxtext_offset1), math.floor(textboxtext_offset2))
@@ -2169,26 +2099,26 @@ textboxwindow4 = dojo.mtlcy
 				-- Portrait from its source, built once; round start clears it for the next character.
 				local por = dojo.ui.textbox.portrait
 				if por.anim == nil then
-					if dojo.ui.textbox_portrait_source == "system" then
+					if dojo.ui.textbox.portrait.source == "system" then
 						local str = f_textboxPortraitAnim()
 						if str ~= nil then
 							por.anim = animNew(sff, str)
 						end
-					elseif dojo.ui.textbox_portrait_source == "char" then
+					elseif dojo.ui.textbox.portrait.source == "char" then
 						dojo.textboxportrait()
 					end
 				end
 
 				if por.anim ~= nil then
-					animposx = textboxwindow1 + dojo.ui.textbox_portrait_offset[1]
-					animposy = textboxwindow2 + dojo.ui.textbox_portrait_offset[2]
-					local w = dojo.ui.textbox_portrait_window
+					animposx = textboxwindow1 + dojo.ui.textbox.portrait.offset[1]
+					animposy = textboxwindow2 + dojo.ui.textbox.portrait.offset[2]
+					local w = dojo.ui.textbox.portrait.window
 					local a = por.anim
 					animSetLocalcoord(a, dojo.f_localcoord())
 					animSetLayerno(a, 0)
 					animSetPos(a, math.floor(animposx), math.floor(animposy))
-					animSetScale(a, dojo.ui.textbox_portrait_scale[1], dojo.ui.textbox_portrait_scale[2])
-					animSetFacing(a, dojo.ui.textbox_portrait_facing)
+					animSetScale(a, dojo.ui.textbox.portrait.scale[1], dojo.ui.textbox.portrait.scale[2])
+					animSetFacing(a, dojo.ui.textbox.portrait.facing)
 					animSetWindow(a, animposx + w[1], animposy + w[2], w[3] + dojo.vislcx, w[4] + dojo.mtlcy)
 					animUpdate(a)
 					animDraw(a)
@@ -2267,23 +2197,23 @@ textboxwindow4 = dojo.mtlcy
 					if dojo.data.bgelemdata.horizontal[sub .. 'step_bgsize'] ~= nil then bgsize = dojo.data.bgelemdata.horizontal[sub .. 'step_bgsize'].Size end
 
 					totalglyphlength = dojo.data.lessons[ct].steps[i].glyphline.horizontal.lengthOffset[#dojo.data.lessons[ct].steps[i].glyphline.horizontal.lengthOffset]
-					padding = dojo.ui.steps_horizontal_padding
-					spacing = dojo.ui.steps_horizontal_spacing[1]
+					padding = dojo.ui.steps.horizontal.padding
+					spacing = dojo.ui.steps.horizontal.spacing[1]
 
 					local tempwidth = spacing + bgtailwidth + padding + totalglyphlength + padding + bgheadwidth + accwidth
 					-- Only wrap when the row already has something on it.
-					if accwidth > 0 and tempwidth - dojo.ui.steps_horizontal_spacing[1] > windowXrange then
+					if accwidth > 0 and tempwidth - dojo.ui.steps.horizontal.spacing[1] > windowXrange then
 						accwidth = 0
 						addrow = addrow + 1
 					end
 
-					tempoffset[2] = dojo.ui.steps_horizontal_spacing[2]*(addrow)
+					tempoffset[2] = dojo.ui.steps.horizontal.spacing[2]*(addrow)
 					-- Rows start at steps.pos; glyphs.offset is applied once, where glyphs draw.
-					local rowy = dojo.ui.steps_horizontal_pos[2] + tempoffset[2]
+					local rowy = dojo.ui.steps.horizontal.pos[2] + tempoffset[2]
 
 					-- Calculate initial positions
 					if accwidth == 0 then
-						bgcomponentposX = dojo.ui.steps_horizontal_pos[1]
+						bgcomponentposX = dojo.ui.steps.horizontal.pos[1]
 					else
 						bgcomponentposX = accwidth + spacing -- + bgheadwidth 
 					end
@@ -2672,11 +2602,11 @@ function dojo.f_checker(CheckIt)
 			end
 			player(1)
 		end
-	elseif f_checkKeyCombo(dojo.ui.reset_buttonpress) and dojo.draw.fade == 0 and dojo.ui.reset.enabled and dojo.data.currentlesson <= #dojo.data.lessons then
+	elseif f_checkKeyCombo(dojo.ui.reset.buttonpress) and dojo.draw.fade == 0 and dojo.ui.reset.enabled and dojo.data.currentlesson <= #dojo.data.lessons then
 		-- A reset restarts the attempt clock but not the run timer.
 		dojo.f_armTimers(dojo.data.currentlesson)
-		dojo.draw.fadein = dojo.ui.fadein_time
-		dojo.draw.fadeout = dojo.ui.fadeout_time
+		dojo.draw.fadein = dojo.ui.fadein.time
+		dojo.draw.fadeout = dojo.ui.fadeout.time
 		dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
 		dojo.draw.fadetriggered = true
 	-- Only the fade test matters; clearing fadetriggered on a helper pass would cut a reset fade short.
@@ -2706,14 +2636,14 @@ function dojo.f_completeLesson(ct)
 	dojo.data.currentlessonstep = 1
 	dojo.data.comboCounter = 0
 	if ct < #dojo.data.lessons or (not dojo.data.autoadvance and ct == #dojo.data.lessons) then
-		if (dojo.ui.success_front_displaytime == -1) and (dojo.ui.success_bg_displaytime == -1) then
-			dojo.draw.success = math.max(animGetLength(dojo.ui.success.front.AnimData), animGetLength(dojo.ui.success.bg.AnimData), dojo.ui.success_text_displaytime)
+		if (dojo.ui.success.front.displaytime == -1) and (dojo.ui.success.bg.displaytime == -1) then
+			dojo.draw.success = math.max(animGetLength(dojo.ui.success.front.AnimData), animGetLength(dojo.ui.success.bg.AnimData), dojo.ui.success.text.displaytime)
 		else
-			dojo.draw.success = math.max(dojo.ui.success_front_displaytime, dojo.ui.success_bg_displaytime, dojo.ui.success_text_displaytime)
+			dojo.draw.success = math.max(dojo.ui.success.front.displaytime, dojo.ui.success.bg.displaytime, dojo.ui.success.text.displaytime)
 		end
 		if dojo.ui.resetonsuccess == true then
-			dojo.draw.fadein = dojo.ui.fadein_time
-			dojo.draw.fadeout = dojo.ui.fadeout_time
+			dojo.draw.fadein = dojo.ui.fadein.time
+			dojo.draw.fadeout = dojo.ui.fadeout.time
 			dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
 		end
 	end
@@ -2735,7 +2665,7 @@ function dojo.f_drawSuccess(successstring, index)
 	player(1)
 	if not dojo.data.lessons[index].complete or (successstring == "allclear" and not dojo.data.allclear) then
 		-- Play sound only once
-		sndPlay(dojoSnd, dojo.ui[successstring .. '_snd'][1], dojo.ui[successstring .. '_snd'][2])
+		sndPlay(dojoSnd, dojo.ui[successstring].snd[1], dojo.ui[successstring].snd[2])
 	end
 	-- The banner text is centred on its element's pos rather than its own offset.
 	local banner = dojo.ui[successstring]
@@ -2892,11 +2822,11 @@ function dojo.f_selectScreen()
 	local tm = dojo.ui
 	local dark = {
 		time = -1,
-		add = tm.selscreenpalfx_add,
-		mul = tm.selscreenpalfx_mul,
-		sinadd = tm.selscreenpalfx_sinadd,
-		invertall = tm.selscreenpalfx_invertall,
-		color = tm.selscreenpalfx_color,
+		add = tm.selscreenpalfx.add,
+		mul = tm.selscreenpalfx.mul,
+		sinadd = tm.selscreenpalfx.sinadd,
+		invertall = tm.selscreenpalfx.invertall,
+		color = tm.selscreenpalfx.color,
 	}
 	local normal = {time = -1, add = {0,0,0}, mul = {256,256,256}, sinadd = {0,0,0}, invertall = 0, color = 256}
 	for row = 1, motif.select_info.rows do
@@ -3370,14 +3300,9 @@ local function f_menuAnim(node, x, y)
 	animDraw(node.AnimData)
 end
 
--- Screenpacks write booleans either way round; the def parser hands some of them back as strings.
-local function f_menuOn(v)
-	return v == true or tostring(v):lower() == 'true'
-end
-
 -- Filled rect from an overlay node, window relative to x,y; localcoord first, empty windows skipped.
 local function f_menuRect(node, x, y)
-	if type(node) ~= 'table' or not f_menuOn(node.visible) then
+	if type(node) ~= 'table' or not f_bool(node.visible, false) then
 		return
 	end
 	local w = node.window
@@ -4176,7 +4101,7 @@ function dojo.f_matchLoop()
 		if dojo.nodatacounter == nil then
 			dojo.nodatacounter = f_newText(dojo.ui.counter)
 		end
-		dojo.nodatacounter:update({x = dojo.ui.counter_pos[1], y = dojo.ui.counter_pos[2], text = dojo.ui.counter_nodata_text})
+		dojo.nodatacounter:update({x = dojo.ui.counter.pos[1], y = dojo.ui.counter.pos[2], text = f_node(dojo.ui.counter, 'nodata').text})
 		dojo.nodatacounter:draw()
 	end
 end
@@ -4572,7 +4497,7 @@ function dojo.f_comboUnderway(step, mi, si)
 end
 
 function dojo.f_hintsOn()
-	return tostring(opts.Hints or 'true'):lower() ~= 'false'
+	return f_bool(opts.Hints, true)
 end
 
 -- The repetition counter and the hint, drawn with the rest of the lesson HUD.
@@ -5297,10 +5222,7 @@ end
 -- Recording a demo (authoring aid)
 ----------------------------------------------------------------
 -- RecordDemo: pause menu Record Demo / Dummy; the take prints and saves a script line to save/dojo_demo.txt.
-do
-	local v = tostring(dojo.ini.Config.RecordDemo or ''):lower()
-	dojo.recordEnabled = v == 'true' or v == '1' or v == 'yes'
-end
+dojo.recordEnabled = f_bool(dojo.ini.Config.RecordDemo, false)
 dojo.recordPath = 'save/dojo_demo.txt'
 
 ----------------------------------------------------------------
@@ -5317,8 +5239,7 @@ do
 		if v == nil or v == '' then
 			v = cfg.TutorialDemonstrationsOnly
 		end
-		v = tostring(v or ''):lower()
-		return v == 'true' or v == '1' or v == 'yes'
+		return f_bool(v, false)
 	end
 	local game = f_on('GameTutorialDemonstrationsOnly')
 	local chars = f_on('CharacterGuidesDemonstrationsOnly')
@@ -5479,7 +5400,6 @@ function dojo.f_finishRecording(restart)
 	if ok then
 		print('Dojo: also written to ' .. dojo.recordPath .. '.')
 	end
-	dojo.lastRecording = line
 end
 
 -- Every frame of the match loop, paused or not: pausing is what ends a take.
@@ -5709,8 +5629,8 @@ function dojo.f_gotoLesson(index, keepTimer, noMenu)
 		dojo.data.runValid = false
 	end
 	dojo.f_armTimers(index, keepTimer)
-	dojo.draw.fadein = dojo.ui.fadein_time
-	dojo.draw.fadeout = dojo.ui.fadeout_time
+	dojo.draw.fadein = dojo.ui.fadein.time
+	dojo.draw.fadeout = dojo.ui.fadeout.time
 	dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
 	dojo.draw.fadetriggered = true
 	if not noMenu then
@@ -5877,12 +5797,7 @@ end
 menu.t_itemname['tutorialtextboxes'] = function(t, item, cursorPosY, moveTxt, sec)
 	local changed, value = menu.f_valueChanged(t.items[item], sec)
 	if changed then
-		if value == "show" then
-			dojo.ui.textbox_visible = true
-		else
-			dojo.ui.textbox_visible = false
-		end
-		dojo.ui.textbox.visible = dojo.ui.textbox_visible
+		dojo.ui.textbox.visible = value == "show"
 		dojo.f_savePref('Textboxes', value)
 	end
 	return true
@@ -6066,7 +5981,7 @@ function menu.f_dojoReset()
 		menu.tutoriallayout = 2
 	end
 	if (opts.Textboxes ~= nil and tostring(opts.Textboxes):lower() ~= "hide")
-		or (opts.Textboxes == nil and dojo.ui.textbox_visible == true) then
+		or (opts.Textboxes == nil and dojo.ui.textbox.visible == true) then
 		menu.tutorialtextboxes = 1
 	else
 		menu.tutorialtextboxes = 2
@@ -6160,7 +6075,6 @@ local function f_newLesson(name)
 		showforval = {nil},
 		elapsedtime = 0,
 		textbox = "",
-		textcnt = 0,
 		starttick = roundTime()+1,
 		steps = {},
 		-- Tutorial Mode additions
@@ -6236,12 +6150,6 @@ end
 
 local function f_numList(v)
 	return f_str2number(main.f_strsplit(',', (v:gsub('%s+', ''))))
-end
-
--- A single true/false value; anything but true, yes or 1 is false.
-local function f_flag(v)
-	v = tostring(v or ''):lower()
-	return v == 'true' or v == 'yes' or v == '1'
 end
 
 local function f_boolList(v)
@@ -6532,7 +6440,7 @@ function dojo.f_parseFile(path, track, label)
 					elseif f == 'demoscript' or f == 'dummyscript' then
 						lesson[f] = raw
 					elseif f == 'dummyscriptloop' then
-						lesson.dummyscriptloop = f_flag(val)
+						lesson.dummyscriptloop = f_bool(val, false)
 					else
 						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
 					end
@@ -6541,9 +6449,11 @@ function dojo.f_parseFile(path, track, label)
 		end
 	end
 	closeSection()
-	-- Character files gate by the profile reading them: Trials, or Character Guides.
-	local gated = dojo.f_gatingOn(track == 'system' and 'SystemTutorial'
-		or (dojo.profile.id == 'trials' and 'Trials' or 'CharacterGuides'))
+	-- [Gating]: a source that is listed, and not off, opens its files one entry at a time, each locked
+	-- until the one before it is cleared. Character files gate by the profile reading them.
+	local gv = dojo.ini.Gating[track == 'system' and 'SystemTutorial'
+		or (dojo.profile.id == 'trials' and 'Trials' or 'CharacterGuides')]
+	local gated = f_bool(gv, gv ~= nil)
 	for _, l in ipairs(out.lessons) do
 		l.gated = gated
 	end
@@ -6582,9 +6492,6 @@ function dojo.f_buildProfile(p)
 		vislcx = dojo.vislcx,
 	}
 	p.progress = dojo.f_loadProgress(p)
-	dojo.progress = p.progress
-	dojo.progressPath = p.progressPath
-	dojo.dummyPath, dojo.stagePath, dojo.playerCharPath = p.dummyPath, p.stagePath, p.playerCharPath
 	p.built = true
 end
 
@@ -6616,9 +6523,6 @@ function dojo.f_useProfile(p)
 	local c = p.menuCache or {}
 	dojo.listTail, dojo.listLoop, dojo.listNode = c.listTail, c.listLoop, c.listNode
 	dojo.rootItems, dojo.rootNode = c.rootItems, c.rootNode
-	dojo.progress = p.progress
-	dojo.progressPath = p.progressPath
-	dojo.dummyPath, dojo.stagePath, dojo.playerCharPath = p.dummyPath, p.stagePath, p.playerCharPath
 	-- Drawn with the last profile's font; rebuilt from this one's the first time it is needed.
 	dojo.nodatacounter = nil
 	dojo.f_menuValueNames()
@@ -6847,16 +6751,15 @@ function start.f_setStage(num, assigned)
 		selectStage(dojo.gameStage)
 		return dojo.gameStage
 	end
-	if dojo.f_inMode() and dojo.stagePath ~= '' and not main.stageMenu then
-		local ref = main.t_stageDef[dojo.stagePath:lower()]
+	if dojo.f_inMode() and dojo.profile.stagePath ~= '' and not main.stageMenu then
+		local ref = main.t_stageDef[dojo.profile.stagePath:lower()]
 		if ref == nil then
-			ref = main.f_addStage(dojo.stagePath)
+			ref = main.f_addStage(dojo.profile.stagePath)
 		end
 		if ref ~= nil then
 			return f_setStageOrig(ref, true)
 		end
-		print('Dojo: ' .. dojo.profile.stageKey .. ' (' .. dojo.stagePath .. ') could not be loaded; using the default stage instead.')
-		dojo.stagePath = ''
+		print('Dojo: ' .. dojo.profile.stageKey .. ' (' .. dojo.profile.stagePath .. ') could not be loaded; using the default stage instead.')
 		dojo.profile.stagePath = ''
 	end
 	return f_setStageOrig(num, assigned)
