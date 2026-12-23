@@ -1026,7 +1026,22 @@ local function f_charRefFor(path, what)
 end
 dojo.f_charRefFor = f_charRefFor
 
--- Resolve every forced Game Tutorial P1 and P2 (TutorialPlayerChar, each playerchar / dummychar) on entering the track.
+-- Resolve a lesson stage into a stage ref; nil when blank or unloadable.
+local function f_stageRefFor(path, what)
+	if path == nil or path == '' then
+		return nil
+	end
+	local ref = main.t_stageDef[path:lower()]
+	if ref == nil then
+		ref = main.f_addStage(path)
+	end
+	if ref == nil then
+		print('Dojo: ' .. what .. ' (' .. path .. ') could not be loaded.')
+	end
+	return ref
+end
+
+-- Resolve every forced Game Tutorial P1, P2 and stage (TutorialPlayerChar, each playerchar / dummychar / stage) on entering the track.
 local function f_resolvePlayerChars()
 	dojo.playerRef = f_charRefFor(dojo.playerCharPath, 'TutorialPlayerChar')
 	if dojo.playerRef == nil then
@@ -1041,6 +1056,10 @@ local function f_resolvePlayerChars()
 		if l.dummychar ~= nil and l.dummyref == nil and not l.dummycharFailed then
 			l.dummyref = f_charRefFor(l.dummychar, 'dummychar of "' .. l.name .. '"')
 			l.dummycharFailed = l.dummyref == nil
+		end
+		if l.stage ~= nil and l.stageref == nil and not l.stageFailed then
+			l.stageref = f_stageRefFor(l.stage, 'stage of "' .. l.name .. '"')
+			l.stageFailed = l.stageref == nil
 		end
 	end
 end
@@ -1061,6 +1080,7 @@ end
 local function f_setupMode(track)
 	dojo.f_useProfile(dojo.t_profiles[dojo.t_tracks[track].profile])
 	dojo.track = track
+	dojo.gameStage = nil
 	--main.lifebar.p1score = true
 	--main.lifebar.p2ailevel = true
 	main.motif.dialogue = false
@@ -3902,6 +3922,8 @@ function dojo.f_gameTutorialRun()
 		end
 		local p2 = dojo.f_dummyFor(lesson)
 		dojo.gameP1, dojo.gameP2 = p1, p2
+		-- nil leaves the stage to TutorialStage / the stage select / the engine, as before.
+		dojo.gameStage = dojo.f_stageFor(lesson)
 		dojo.pendingLesson = name
 		-- launchFight replaces P1's selection when given p1char, but adds p2char to P2's.
 		start.p[2].t_selected = {}
@@ -4000,7 +4022,7 @@ function dojo.f_startSpeedrun()
 	dojo.data.runValid = true
 end
 
--- Game Tutorial: end the match when the lesson needs a different P1 or dummy, after pause and banner finish.
+-- Game Tutorial: end the match when the lesson needs a different P1, dummy or stage, after pause and banner finish.
 function dojo.f_relaunchForPlayer()
 	if dojo.track ~= 'game' then
 		return false
@@ -4012,7 +4034,7 @@ function dojo.f_relaunchForPlayer()
 		return false
 	end
 	local l = dojo.data.lessons[dojo.data.currentlesson]
-	if l == nil or (dojo.f_playerFor(l) == dojo.gameP1 and dojo.f_dummyFor(l) == dojo.gameP2) then
+	if l == nil or (dojo.f_playerFor(l) == dojo.gameP1 and dojo.f_dummyFor(l) == dojo.gameP2 and dojo.f_stageFor(l) == dojo.gameStage) then
 		return false
 	end
 	dojo.relaunchLesson = l.name
@@ -6146,6 +6168,7 @@ local function f_newLesson(name)
 		showforchars = nil, -- set of lowercase names / folders / def paths; nil = everyone
 		playerchar = nil, -- game-wide lessons: P1 forced in the Game Tutorial (select.def spelling)
 		dummychar = nil,  -- game-wide lessons: P2 forced in the Game Tutorial (select.def spelling)
+		stage = nil, -- game-wide lessons: stage forced in the Game Tutorial (select.def spelling)
 		reps = 1,        -- clears needed (lesson.repeat)
 		repsdone = 0,
 		hint = "",
@@ -6465,6 +6488,13 @@ function dojo.f_parseFile(path, track, label)
 						elseif val ~= '' then
 							lesson.dummychar = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
 						end
+					elseif f == 'stage' then
+						-- Game-wide lessons only, like dummychar: only the Game Tutorial can reload the match for it.
+						if track ~= 'system' then
+							warn('"' .. lesson.name .. '" sets stage, which only game-wide lessons take; it is ignored.')
+						elseif val ~= '' then
+							lesson.stage = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
+						end
 					elseif f == 'dummymode' then
 						lesson.dummymode = val
 					elseif f == 'guardmode' then
@@ -6749,17 +6779,25 @@ function dojo.f_dummyFor(lesson)
 	return dojo.dummyRef or dojo.p2PickedRef or dojo.f_playerFor(lesson)
 end
 
--- A Game Tutorial speedrun is one match, so it is only offered while every lesson shares a P1 and a dummy.
+-- Game Tutorial stage: lesson.stage, else nil (TutorialStage, the stage select or the engine decides).
+function dojo.f_stageFor(lesson)
+	if type(lesson) == 'table' then
+		return lesson.stageref
+	end
+	return nil
+end
+
+-- A Game Tutorial speedrun is one match, so it is only offered while every lesson shares a P1, a dummy and a stage.
 function dojo.f_speedrunSpansChars()
 	if dojo.track ~= 'game' then
 		return false
 	end
-	local first, firstDummy = nil, nil
+	local first, firstDummy, firstStage = nil, nil, nil
 	for i, l in ipairs(dojo.f_lessonsFor(nil)) do
-		local p, d = dojo.f_playerFor(l), dojo.f_dummyFor(l)
+		local p, d, st = dojo.f_playerFor(l), dojo.f_dummyFor(l), dojo.f_stageFor(l)
 		if i == 1 then
-			first, firstDummy = p, d
-		elseif p ~= first or d ~= firstDummy then
+			first, firstDummy, firstStage = p, d, st
+		elseif p ~= first or d ~= firstDummy or st ~= firstStage then
 			return true
 		end
 	end
@@ -6802,8 +6840,13 @@ hook.add("start.f_selectReset", "f_dojoSpeedrunReset", function()
 	dojo.f_restoreSelect()
 end)
 -- Hand TrialsStage / TutorialStage over as an assigned stage; falls back if unloadable.
+-- A Game Tutorial lesson's stage outranks both, and the stage select too.
 local f_setStageOrig = start.f_setStage
 function start.f_setStage(num, assigned)
+	if dojo.f_inMode() and dojo.track == 'game' and dojo.gameStage ~= nil then
+		selectStage(dojo.gameStage)
+		return dojo.gameStage
+	end
 	if dojo.f_inMode() and dojo.stagePath ~= '' and not main.stageMenu then
 		local ref = main.t_stageDef[dojo.stagePath:lower()]
 		if ref == nil then
