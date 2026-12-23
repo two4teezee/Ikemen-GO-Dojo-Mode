@@ -19,6 +19,8 @@
 ; `combinedtutorial`, offers the game-wide lessons and the character's own in a single list after the
 ; select screen. config.ini's [Modes] hides any of them. The standalone Tutorial Mode's itemnames
 ; (tutorialgame, tutorialchars, tutorial) are still accepted.
+;
+; Comment this section out to remove the Dojo from the main menu, or move it elsewhere in your screenpack's system.def.
 menu.itemname.dojo = "Dojo"
 menu.itemname.dojo.trials = "Trials"
 ; menu.itemname.dojo.combinedtutorial = "Tutorial"

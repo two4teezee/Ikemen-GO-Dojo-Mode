@@ -345,10 +345,11 @@ glyphs.horizontal.spacing = 0,0
 glyphs.horizontal.layerno = 1
 glyphs.horizontal.align = 0
 
-; TRIALS COUNTER AND TIMERS ------------------------------------------------
+; COUNTERS AND TIMERS ------------------------------------------------------
 ; counter shows the current trial or tutorial number
 ; totaltimer shows the total time for the trial or tutorial. It is erased if the pause menu is used to skip or rewind.
 ; currenttimer shows the time spent on the current trial or tutorial attempt.
+; repcounter shows the number of successful repetitions completed for the current lesson/tutorial, and the total number of repetitions required to clear the step.
 ;
 ; Includes string options for Trials and Tutorial modes.
 ; --------------------------------------------------------------------------
@@ -379,6 +380,13 @@ currenttimer.scale = 2,2
 currenttimer.font.height = -1
 currenttimer.text.trials = "Current Trial: %s"
 currenttimer.text.tutorial = "Lesson Time: %s"
+
+repcounter.anchor = center
+repcounter.pos = 1270, 690
+repcounter.text.font = 1,0,-1
+repcounter.text.scale = 2,2
+repcounter.text.font.height = -1
+repcounter.text.text = "Lesson Repeats: %s of %t"
 
 ; RESET REMINDER AND SWITCH ------------------------------------------
 ; Enables the user to reset the player and dummy position to center 
@@ -668,30 +676,6 @@ demoonlyprompt.text.scale = 2,2
 demoonlyprompt.text.font.height = -1
 demoonlyprompt.text.text = "Press any button: next lesson"
 demoonlyprompt.text.last = "Press any button: lesson list"
-
-; REPETITION COUNTER -------------------------------------------------------
-; Displayed for lessons / tutorials that require repetitions to complete. It
-; shows the current repetition and the total number of repetitions, e.g. 
-; "2 / 5" for the second of five repetitions.
-;
-; repcounter.pos: x,y position of the counter on the screen
-; repcounter.snd: sound effect played when the counter is incremented
-; repcounter.text.*: specify text, offset, font type, scale, and display time
-; repcounter.bg.*: background displayed behind text; standard options for background elements, etc.
-; --------------------------------------------------------------------------
-repcounter.pos = 640,120
-repcounter.snd = -1,0
-
-repcounter.text.offset = 0,0
-repcounter.text.font = 4,0,0, 255, 255, 255
-repcounter.text.scale = 2,2
-repcounter.text.font.height = -1
-repcounter.text.text = "%s / %t"
-
-repcounter.bg.offset = 0,0
-repcounter.bg.spr =
-repcounter.bg.anim = -1
-repcounter.bg.layerno = 0
 
 ; TRIAL SELECT MENU --------------------------------------------------------
 ; Graphical elements for trial or tutorial selection. The menu is drawn over

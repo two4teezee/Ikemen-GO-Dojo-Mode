@@ -1373,6 +1373,10 @@ local function f_uiAnchors()
 	f_anchorPos(f_node(ui, 'counter'), 'pos')
 	f_anchorPos(f_node(ui, 'totaltimer'), 'pos')
 	f_anchorPos(f_node(ui, 'currenttimer'), 'pos')
+	-- Defaulted here, not in f_uiTeach, since an origin missing at this point is never anchored.
+	local rep = f_node(ui, 'repcounter')
+	if type(rep.pos) ~= 'table' then rep.pos = {dojo.mtlcx / 2, 40} end
+	f_anchorPos(rep, 'pos')
 	f_anchorPos(f_node(ui, 'reset', 'text'), 'pos')
 	f_anchorPos(f_node(ui, 'success'), 'pos')
 	f_anchorPos(f_node(ui, 'allclear'), 'pos')
@@ -4245,12 +4249,10 @@ local function f_uiTeach()
 	local dot = textNode(f_node(doprompt, 'text'), 'Confirm: next lesson    Back: instructions')
 	if dot.last == nil then dot.last = 'Confirm: lesson list    Back: instructions' end
 	local rep = f_node(tm, 'repcounter')
-	if type(rep.pos) ~= 'table' then rep.pos = {cx, 40} end
-	artNode(f_node(rep, 'bg'))
-	textNode(f_node(rep, 'text'), '%s/%t')
-	if type(rep.snd) ~= 'table' then rep.snd = {-1, 0} end
+	-- No offset option: pos alone places it, so a stray repcounter.text.offset is ignored.
+	textNode(f_node(rep, 'text'), '%s/%t').offset = {0, 0}
 
-	for _, n in ipairs({ins.bg, ins.front, hint.bg, rep.bg, demo.bg}) do
+	for _, n in ipairs({ins.bg, ins.front, hint.bg, demo.bg}) do
 		if n.layerno == nil then n.layerno = 2 end
 		n.AnimData = f_loadAnimData(n, 0, 0)
 	end
@@ -4537,7 +4539,6 @@ function dojo.f_countRep(index)
 	dojo.data.comboCounter = comboCount()
 	dojo.data.validfortickcount = 0
 	dojo.data.windowExpired = false
-	f_playSnd(dojo.ui.repcounter.snd)
 	return false
 end
 
@@ -4583,7 +4584,6 @@ function dojo.f_drawLessonExtras(index)
 	local tm, t = dojo.ui, dojo.teach
 	if (lesson.reps or 1) > 1 then
 		local rep = tm.repcounter
-		f_drawArt(rep.bg, rep.pos[1], rep.pos[2])
 		f_drawText(t.rep, rep.text, rep.pos[1], rep.pos[2],
 			(rep.text.text:gsub('%%s', tostring(lesson.repsdone or 0)):gsub('%%t', tostring(lesson.reps))))
 	end
