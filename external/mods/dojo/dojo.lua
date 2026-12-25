@@ -17,13 +17,20 @@
 -- features, and they are all covered in the Wiki.
 ---------------------------------------------------------------------------
 
---;===========================================================
---; Read Configuration Files
---;===========================================================
+-- Sections follow the lifecycle; only Startup runs at load; dojo.f_matchLoop is one match frame.
+-- State per session: dojo.ini, t_profiles, t_tracks, systemLessons, chapterNames, chars' lessons.
+-- State per profile (p): ui, opts, progress, anchored, vislcx, pause nodes; in force: dojo.profile/ui.
+-- State per mode entry: track, demoOnly, Game Tutorial cast (playerRef, dummyRef, gameP1/P2/Stage).
+-- State per select screen: pendingLesson, backToSelect, backToSelectSnap, selectScreenPalMod.
+-- State per match: data (from first fight frame), draw, select, selectFilter/Header/Dirty, p1selref.
+-- State while running: pages, demo, shield, rec, scripts[1] (demo), scripts[2] (dummy).
 
+--;===========================================================
+--; Configuration Files
+--;===========================================================
 local modulePath = "external/mods/dojo/"
 
--- Warn if the old trials/tutorial modules are still installed; they clash with the Dojo.
+-- Warn about the old trials/tutorial modules, which clash with the Dojo.
 for _, old in ipairs({'external/mods/trials/trials.lua', 'external/mods/tutorial/tutorial.lua'}) do
 	if main.f_fileExists(old) then
 		print('Dojo: ' .. old .. ' is still installed; remove its folder, the Dojo replaces it.')
@@ -48,8 +55,7 @@ if type(dojo.ini.Config) ~= 'table' then dojo.ini.Config = {} end
 if type(dojo.ini.Modes) ~= 'table' then dojo.ini.Modes = {} end
 if type(dojo.ini.Gating) ~= 'table' then dojo.ini.Gating = {} end
 
--- Every true/false setting is read here: true/yes/1/on and false/no/0/off in any case, booleans as they
--- are. Anything else, or nothing at all, is the caller's default.
+-- Read a true/false setting (true/yes/1/on, false/no/0/off); anything else gives default.
 local function f_bool(v, default)
 	if type(v) == 'boolean' then
 		return v
@@ -74,7 +80,7 @@ end
 --;===========================================================
 --; Profiles, tracks and mode switches
 --;===========================================================
--- Profile: what sets a mode family apart (game mode, dojo.def sections, options, save file, char def key).
+-- A profile sets a mode family apart: game mode, def sections, options, save file, char key.
 dojo.t_profiles = {
 	trials = {
 		id = 'trials',
@@ -112,10 +118,10 @@ dojo.t_profiles = {
 		system = true,
 	},
 }
--- Fixed iteration order, so load-time messages and builds always come out the same way round.
+-- Fixed order, so load-time builds and messages are stable.
 dojo.t_profileOrder = {'trials', 'tutorial'}
 
--- Tracks: what the mode serves; key is its [Modes] switch, legacy its old Tutorial Mode itemname.
+-- Tracks: key is the [Modes] switch, legacy the old Tutorial Mode itemname.
 dojo.t_tracks = {
 	trials   = {profile = 'trials',   itemname = 'trials',           key = 'Trials'},
 	game     = {profile = 'tutorial', itemname = 'systemtutorial',   key = 'SystemTutorial',   legacy = 'tutorialgame'},
@@ -148,12 +154,13 @@ for _, r in ipairs({{'trials', 'TrialsChar'}, {'tutorial', 'TutorialChar'}}) do
 	end
 end
 
--- Profile in force; opts is a shared upvalue, so reassigning it swaps preferences for every function.
-local opts = dojo.t_profiles.trials.opts
+-- The profile in force (f_useProfile); its opts are the player's preferences for it.
 dojo.track = 'trials'
+-- Whether the track in force is demonstrations-only (set on entry).
+dojo.demoOnly = false
 dojo.profile = dojo.t_profiles.trials
 
--- True while the engine is running one of this module's modes (select screen, match, pause menu).
+-- True while the engine runs one of this module's modes.
 function dojo.f_inMode()
 	for _, id in ipairs(dojo.t_profileOrder) do
 		local p = dojo.t_profiles[id]
@@ -166,7 +173,7 @@ end
 
 -- Persists one Player Preference the moment it changes.
 function dojo.f_savePref(key, value)
-	opts[key] = value
+	dojo.profile.opts[key] = value
 	local ok, err = pcall(saveIni, dojo.ini, dojo.configPath)
 	if not ok then
 		print('Dojo: could not write ' .. dojo.configPath .. ' (' .. tostring(err) .. ').')
@@ -176,28 +183,19 @@ end
 --;===========================================================
 --; Progress
 --;===========================================================
-dojo.t_menuCats = {'all', 'other'}
-
--- One save file per profile; system lessons count for every character, game holds the Game Tutorial speedrun.
-local function f_emptyProgress(p)
-	p = p or dojo.profile
-	if p.system then
-		return {version = 1, chars = {}, system = {}, game = {speedrun = {}}}
+-- A profile's save (fresh: empty): chars[def], system[file], game.speedrun, records by lesson.key.
+function dojo.f_loadProgress(p, fresh)
+	local t = nil
+	-- A missing file is a normal first run; only a malformed one is reported.
+	if not fresh and main.f_fileExists(p.progressPath) then
+		local ok
+		ok, t = pcall(jsonDecode, p.progressPath)
+		if not ok or type(t) ~= 'table' or type(t.chars) ~= 'table' then
+			print('Dojo: could not read ' .. p.progressPath .. '; starting with no progress.')
+			t = nil
+		end
 	end
-	return {version = 1, chars = {}}
-end
-
-function dojo.f_loadProgress(p)
-	p = p or dojo.profile
-	-- A missing file is the normal first run, not an error; only a malformed one is worth saying.
-	if not main.f_fileExists(p.progressPath) then
-		return f_emptyProgress(p)
-	end
-	local ok, t = pcall(jsonDecode, p.progressPath)
-	if not ok or type(t) ~= 'table' or type(t.chars) ~= 'table' then
-		print('Dojo: could not read ' .. p.progressPath .. '; starting with no progress.')
-		return f_emptyProgress(p)
-	end
+	t = t or {chars = {}}
 	t.version = 1
 	if p.system then
 		if type(t.system) ~= 'table' then t.system = {} end
@@ -222,32 +220,9 @@ local function f_saveProgress()
 	print('Dojo: could not write ' .. dojo.profile.progressPath .. ' (' .. tostring(err) .. ').')
 end
 
-function dojo.f_clearProgress()
-	dojo.profile.progress = f_emptyProgress()
-	f_saveProgress()
-	dojo.selectDirty = true
-end
-
-function dojo.f_clearCharProgress(ref)
-	local key = dojo.f_charKey(ref)
-	if key == nil then
-		return false
-	end
-	dojo.profile.progress.chars[key] = nil
-	f_saveProgress()
-	dojo.selectDirty = true
-	return true
-end
-
-function dojo.f_warnKey(why)
-	if not dojo.keyWarned then
-		dojo.keyWarned = true
-		print('Dojo: ' .. why .. '; progress will not be recorded.')
-	end
-end
-
+-- Save key for a character (its lowercase def path; ref defaults to P1); nil if unresolved.
 function dojo.f_charKey(ref)
-	-- Nothing is selected yet while the menus are still being built, so every hop is checked.
+	-- Menus may still be building, so every hop is checked.
 	if ref == nil then ref = dojo.p1selref end
 	if ref == nil and type(start.p) == 'table' and type(start.p[1]) == 'table'
 		and type(start.p[1].t_selected) == 'table' and start.p[1].t_selected[1] ~= nil then
@@ -282,116 +257,44 @@ function dojo.f_charKey(ref)
 	return path:gsub('\\', '/'):lower()
 end
 
-local function f_charProgress(create, ref)
-	local key = dojo.f_charKey(ref)
-	if key == nil then
-		return nil
+-- A lesson's save record (no lesson: the speedrun's); create makes it, else nil until one exists.
+function dojo.f_record(lesson, create, ref)
+	local prog, b = dojo.profile.progress, dojo.profile.bucket
+	local holders, id
+	if lesson == nil and dojo.track == 'game' then
+		return prog.game.speedrun
+	elseif lesson ~= nil and lesson.track == 'system' and type(lesson.file) == 'string' then
+		holders, id = prog.system, lesson.file
+	else
+		holders, id = prog.chars, dojo.f_charKey(ref)
+		if id == nil then
+			return nil
+		end
 	end
-	local t = dojo.profile.progress.chars[key]
-	if t == nil then
+	local h = holders[id]
+	if h == nil then
 		if not create then
 			return nil
 		end
-		t = {}
-		dojo.profile.progress.chars[key] = t
+		h = {}
+		holders[id] = h
 	end
-	local b = dojo.profile.bucket
-	if type(t[b]) ~= 'table' then t[b] = {} end
-	if type(t.speedrun) ~= 'table' then t.speedrun = {} end
-	return t
+	if type(h[b]) ~= 'table' then h[b] = {} end
+	if holders == prog.chars and type(h.speedrun) ~= 'table' then h.speedrun = {} end
+	if lesson == nil then
+		return h.speedrun
+	end
+	if h[b][lesson.key] == nil and create then
+		h[b][lesson.key] = {}
+	end
+	return h[b][lesson.key]
 end
 
-local function f_systemProgress(create, file)
-	local t = dojo.profile.progress.system[file]
-	if t == nil then
-		if not create then
-			return nil
-		end
-		t = {}
-		dojo.profile.progress.system[file] = t
-	end
-	local b = dojo.profile.bucket
-	if type(t[b]) ~= 'table' then t[b] = {} end
-	return t
-end
-
--- The table a lesson's record lives in: its file's for a system lesson, the character's otherwise.
-local function f_lessonBucket(lesson, create, ref)
-	if lesson.track == 'system' and type(lesson.file) == 'string' then
-		return f_systemProgress(create, lesson.file)
-	end
-	return f_charProgress(create, ref)
-end
-
-function dojo.f_lessonKey(index, arr)
-	-- Explicit steps, not and/or: a nil here silently drops the record, so keep each step visible.
-	if arr == nil and dojo.data ~= nil then
-		arr = dojo.data.lessons
-	end
-	if type(arr) ~= 'table' or type(arr[index]) ~= 'table' then
-		dojo.f_warnKey('no lesson at index ' .. tostring(index))
-		return nil
-	end
-	if type(arr[index].key) == 'string' and arr[index].key ~= '' then
-		return arr[index].key
-	end
-	local name = arr[index].name
-	if type(name) ~= 'string' or name == '' then
-		dojo.f_warnKey('lesson ' .. tostring(index) .. ' has no name')
-		return nil
-	end
-	local dupe = 0
-	for i = 1, index, 1 do
-		if type(arr[i]) == 'table' and arr[i].name == name then
-			dupe = dupe + 1
-		end
-	end
-	if dupe > 1 then
-		return name .. ' #' .. dupe
-	end
-	return name
-end
-
-function dojo.f_lessonRecord(index, arr, ref)
-	if arr == nil and dojo.data ~= nil then
-		arr = dojo.data.lessons
-	end
-	local key = dojo.f_lessonKey(index, arr)
-	if key == nil then
-		return nil
-	end
-	local t = f_lessonBucket(arr[index], false, ref)
-	if t == nil then
-		return nil
-	end
-	return t[dojo.profile.bucket][key]
-end
-
-function dojo.f_speedrunRecord()
-	if dojo.track == 'game' then
-		return dojo.profile.progress.game.speedrun
-	end
-	local t = f_charProgress(false)
-	if t == nil then
-		return nil
-	end
-	return t.speedrun
-end
-
-function dojo.f_recordClear(index, ticks)
-	local key = dojo.f_lessonKey(index)
-	if key == nil then
-		return
-	end
-	local t = f_lessonBucket(dojo.data.lessons[index], true)
-	if t == nil then
-		return
-	end
-	local b = dojo.profile.bucket
-	local rec = t[b][key]
+-- Record a clear (no lesson: the speedrun) with its best time and save; ticks nil for a demo clear.
+function dojo.f_markCleared(lesson, ticks)
+	local rec = dojo.f_record(lesson, true)
 	if rec == nil then
-		rec = {}
-		t[b][key] = rec
+		return
 	end
 	rec.cleared = true
 	if ticks ~= nil and ticks >= 0 and (rec.besttime == nil or ticks < rec.besttime) then
@@ -400,25 +303,43 @@ function dojo.f_recordClear(index, ticks)
 	f_saveProgress()
 end
 
-function dojo.f_recordSpeedrun(ticks)
-	local t = dojo.track == 'game' and dojo.profile.progress.game or f_charProgress(true)
-	if t == nil then
-		return
-	end
-	t.speedrun.cleared = true
-	if ticks ~= nil and ticks >= 0 and (t.speedrun.besttime == nil or ticks < t.speedrun.besttime) then
-		t.speedrun.besttime = ticks
-	end
-	f_saveProgress()
+--;===========================================================
+--; Utilities and Drawing
+--;===========================================================
+-- Ticks as the timers show them: mm:ss:xx.
+local function f_clock(ticks)
+	local cs = math.floor(ticks * 100 / 60)
+	return string.format('%02d:%02d:%02d', math.floor(cs / 6000) % 60, math.floor(cs / 100) % 60, cs % 100)
 end
 
+-- 'a, b, c' -> {conv(a), conv(b), conv(c)}; sep defaults to ','.
+local function f_split(v, conv, sep)
+	local t = main.f_strsplit(sep or ',', (v:gsub('%s+', '')))
+	for k = 1, #t, 1 do
+		t[k] = conv(t[k])
+	end
+	return t
+end
+
+-- Walk to a dojo.def node, creating any missing levels.
+local function f_node(t, ...)
+	local node = t
+	for i = 1, select('#', ...) do
+		local k = select(i, ...)
+		if type(node[k]) ~= 'table' then node[k] = {} end
+		node = node[k]
+	end
+	return node
+end
+
+--;---------- The screenpack and the Dojo's own art ----------
 motif = loadMotif()
 
 -- Reuse the engine's already-loaded screenpack sprites and sounds.
 local sff = motif.Sff
 local snd = motif.Snd
 
--- Dojo art shared by every mode (dojo.sff/.snd/.air), each falling back to the screenpack's; loaded once.
+-- Dojo art (dojo.sff/.snd/.air), falling back to the screenpack's; loaded once.
 dojo.uiDef = 'dojo.def'
 local dojoSff = sff
 local dojoSnd = snd
@@ -470,2838 +391,136 @@ local function f_loadAssets()
 	end
 end
 
---;===========================================================
---; Local Functions
---;===========================================================
--- Helper function to check if all keys in a combination are pressed
-local function f_checkKeyCombo(keyCombo)
-	if not keyCombo or keyCombo == "" then
-		return false
-	end
-	
-	local keys = {}
-	for key in string.gmatch(keyCombo, "([^&]+)") do
-		table.insert(keys, key)
-	end
-	
-	for _, key in ipairs(keys) do
-		if inputTime(key) <= 0 then
-			return false
-		end
-	end
-	
-	return #keys > 0
-end
-
-local function f_timeConvert(value)
-	-- converts ticks to time
-	local totalSec = value / 60 --used to be framerate
-	local h = tostring(math.floor(totalSec / 3600))
-	local m = tostring(math.floor((totalSec / 3600 - h) * 60))
-	local s = tostring(math.floor(((totalSec / 3600 - h) * 60 - m) * 60))
-	local x = tostring(math.floor((((totalSec / 3600 - h) * 60 - m) * 60 - s) *100))
-	if string.len(m) < 2 then
-		m = 0 .. m
-	end
-	if string.len(s) < 2 then
-		s = 0 .. s
-	end
-	if string.len(x) < 2 then
-		x = 0 .. x
-	end
-	return m, s, x
-end
-
-local function f_trimforchar(line, char, when)
-	-- Trims a string before or after a character, plus surrounding whitespace.
-	local x = string.find(line, char)
-	if x ~= nil then
-		if when == "after" then
-			line = string.sub(line, x+1, #line)
-		elseif when == "before" then
-			line = string.sub(line, 1, x-1)
-		end
-		line = string.gsub(line, '^%s*(.-)%s*$', '%1')
-		line = string.gsub(line, '[ \t]+%f[\r\n%z]', '')
-	else
-		line = ""
-	end
-	return line
-end
-
-local function f_str2boolean(str)
-	-- converts a table of true/false strings to bool
-    local bool = {}
-	for x = 1, #str, 1 do
-		bool[x] = f_bool(str[x], false)
-	end
-    return bool
-end
-
-local function f_str2number(str)
-	-- converts a table of strings to numbers
-    local array = {}
-	for x = 1, #str, 1 do
-		array[x] = tonumber(str[x])
-	end
-    return array
-end
-
--- Old dojo.def spellings mapped onto the neutral names; existing neutral keys win, from must never equal to.
-dojo.t_uiAliases = {
-	{'tutoriallocalcoord', 'localcoord'},
-	{'trialslocalcoord', 'localcoord'},
-	{'tutoriallistdisplay', 'listdisplay'},
-	{'trialslistdisplay', 'listdisplay'},
-	{'lessontitle', 'title'},
-	{'trialtitle', 'title'},
-	{'lessonsteps', 'steps'},
-	{'trialsteps', 'steps'},
-	{'lessoncounter', 'counter'},
-	{'trialcounter', 'counter'},
-	{'totallessontimer', 'totaltimer'},
-	{'totaltrialtimer', 'totaltimer'},
-	{'currentlessontimer', 'currenttimer'},
-	{'currenttrialtimer', 'currenttimer'},
-	{'lessonreset', 'reset'},
-	{'trialreset', 'reset'},
-	{'tutorialmenu', 'menu'},
-	{'trialsmenu', 'menu'},
-	{'counter', 'notutorialdata', 'nodata'},
-	{'counter', 'notrialsdata', 'nodata'},
-}
-
-local function f_aliasUI(root, aliases)
-	for _, a in ipairs(aliases or {}) do
-		local t, from, to = root, a[1], a[2]
-		if #a == 3 then
-			t, from, to = root[a[1]], a[2], a[3]
-		end
-		if type(t) == 'table' and t[from] ~= nil then
-			if t[to] == nil then
-				t[to] = t[from]
-			end
-			t[from] = nil
-		end
-	end
-	return root
-end
-
--- Overlay one section on another: lists replace whole, blocks merge key by key.
-local function f_isList(t)
-	return type(t) == 'table' and t[1] ~= nil
-end
-local function f_overlayUI(base, over)
-	for k, v in pairs(over) do
-		if type(v) == 'table' and not f_isList(v) and type(base[k]) == 'table' and not f_isList(base[k]) then
-			f_overlayUI(base[k], v)
-		else
-			base[k] = v
-		end
-	end
-	return base
-end
-
--- Per-mode keys: a key ending in .trials or .tutorial (counter.text.trials) is used in that profile only,
--- in place of the plain key. The def is read with keepMeta so a plain key and its variants can sit side by
--- side: the engine keeps the plain value as __value once a variant turns it into a table. This pass picks
--- the profile's variant, falls back to __value, and drops the loader's __order / __value bookkeeping.
-dojo.t_modeSuffixes = {trials = true, tutorial = true}
-local function f_resolveModeKeys(node, id)
-	if type(node) ~= 'table' then
-		return node
-	end
-	local hasVariant = false
-	for k in pairs(dojo.t_modeSuffixes) do
-		if node[k] ~= nil then
-			hasVariant = true
-			break
-		end
-	end
-	if hasVariant then
-		if node[id] ~= nil then
-			return f_resolveModeKeys(node[id], id)
-		end
-		return node.__value
-	end
-	node.__order = nil
-	node.__value = nil
-	for k, v in pairs(node) do
-		node[k] = f_resolveModeKeys(v, id)
-	end
-	return node
-end
-
--- Build a profile's UI root: [Dojo] base, profile section over it; [Options] own behaviour, the def only styles.
-local function f_prepareUI(p)
-	local path = modulePath .. dojo.uiDef
-	local ok, ini = pcall(loadIni, path, true, true)
-	if ok and type(ini) == 'table' then
-		for sec, t in pairs(ini) do
-			ini[sec] = f_resolveModeKeys(t, p.id)
-		end
-	end
-	if not ok or type(ini) ~= 'table' then
-		print('Dojo: could not read ' .. path .. '; the ' .. p.label .. ' UI falls back to defaults.')
-		ini = {}
-	end
-	local sections = p.uiSections
-	if type(ini[sections[1]]) ~= 'table' and type(ini.trials_mode) == 'table' then
-		sections = {'trials_mode'}
-		for i = 2, #p.uiSections do
-			if p.uiSections[i] ~= 'trials_mode' then
-				table.insert(sections, p.uiSections[i])
-			end
-		end
-	end
-	local root = {}
-	for i, sec in ipairs(sections) do
-		if type(ini[sec]) == 'table' then
-			f_overlayUI(root, f_aliasUI(ini[sec], dojo.t_uiAliases))
-		elseif i == 1 then
-			print('Dojo: ' .. path .. ' has no [' .. sec:gsub('_', ' ') .. '] section; the ' .. p.label .. ' UI falls back to defaults.')
-		end
-	end
-	local o = p.opts
-	root.layout = tostring(o.Layout):lower() == 'horizontal' and 'horizontal' or 'vertical'
-	root.resetonsuccess = f_bool(o.ResetOnSuccess, false)
-	if type(root.textbox) ~= 'table' then root.textbox = {} end
-	if o.Textboxes ~= nil then
-		root.textbox.visible = tostring(o.Textboxes):lower() ~= 'hide'
-	end
-	if type(root.localcoord) ~= 'table' then
-		root.localcoord = {320, 240}
-	end
-	local lx = tonumber(root.localcoord[1]) or 320
-	local ly = tonumber(root.localcoord[2]) or 240
-	root.localcoord = {lx, ly}
-	return root, lx, ly
-end
-
--- Until a profile is built (f_buildProfile, at the end of this file) the canvas is a plain default.
+--;---------- Drawing ----------
+-- Until a profile is built (in Startup) the canvas is a plain default.
 dojo.ui = {}
 dojo.mtlcx = 320
 dojo.mtlcy = 240
 
---;===========================================================
---; Aspect ratio
---;===========================================================
--- Lay the canvas out at the live aspect: vislcx is the visible width in authored units; anchors place elements.
+-- The canvas is mtlcy tall and vislcx wide; every draw sets localcoord, then pos, then scale.
 dojo.vislcx = dojo.mtlcx
-dojo.anchordelta = 0
 
--- The live game aspect, or the authored one while the engine cannot answer yet.
-local function f_screenAspect()
-	if type(screenWidth) ~= 'function' or type(screenHeight) ~= 'function' then
-		return dojo.mtlcx / dojo.mtlcy
+-- Layers run from -1 (behind everything) to 2 (in front of everything).
+local function f_clampLayerno(n)
+	n = tonumber(n)
+	if n == nil then
+		return 0
 	end
-	local ok, w, h = pcall(function() return screenWidth(), screenHeight() end)
-	if not ok or type(w) ~= 'number' or type(h) ~= 'number' or w <= 0 or h <= 0 then
-		return dojo.mtlcx / dojo.mtlcy
+	return math.max(-1, math.min(2, math.floor(n)))
+end
+
+-- Draw a text node at its pos, or at x, y plus offset ('exact': no offset; 'wrap': wrap in its window).
+local function f_drawText(node, str, x, y, mode)
+	if str == nil or str == '' then
+		return
 	end
-	return w / h
-end
-
--- Visible canvas width for an aspect, clamped at 4:3 where the engine caps its scale.
-local function f_vislcx(aspect)
-	return math.max(dojo.mtlcy * 4 / 3, dojo.mtlcy * aspect)
-end
-
--- Localcoord for every Dojo element; use this, not mtlcx/mtlcy, with *SetLocalcoord.
-function dojo.f_localcoord()
-	return dojo.vislcx, dojo.mtlcy
-end
-
--- Font metrics, memoized per font index. motif.Fnt is the engine's loaded font map.
-local t_fontDef = {}
-local function f_fontDef(n)
-	if n == nil or n == -1 then return nil end
-	if t_fontDef[n] == nil and motif.Fnt[n] ~= nil then
-		t_fontDef[n] = fontGetDef(motif.Fnt[n])
+	local t = node.TextData
+	if t == nil then
+		local font = type(node.font) == 'table' and node.font or {-1}
+		t = {ti = textImgNew(), font = font[1] or -1, align = font[3] or 0}
+		if t.font ~= -1 and motif.Fnt[t.font] ~= nil then
+			textImgSetFont(t.ti, motif.Fnt[t.font])
+		end
+		textImgSetBank(t.ti, font[2] or 0)
+		textImgSetAlign(t.ti, t.align)
+		textImgSetColor(t.ti, font[4] or 255, font[5] or 255, font[6] or 255, font[7] or 255)
+		textImgSetLayerno(t.ti, f_clampLayerno(node.layerno))
+		textImgSetXShear(t.ti, node.xshear or 0)
+		textImgSetAngle(t.ti, node.angle or 0)
+		node.TextData = t
 	end
-	return t_fontDef[n]
-end
-
--- Legacy MUGEN nudge: left-aligned text sits one pixel further right than the engine places it.
-local function f_alignOffset(align)
-	if align == -1 then
-		return 1
+	if t.font == -1 then
+		return
 	end
-	return 0
-end
-
-local text = {}
-
-local function f_newText(node)
-	local node = type(node) == 'table' and node or {}
-	local font = type(node.font) == 'table' and node.font or {-1}
-	local offset = type(node.pos) == 'table' and node.pos or (type(node.offset) == 'table' and node.offset or {0, 0})
+	local px, py = x, y
+	if x == nil then
+		local home = type(node.pos) == 'table' and node.pos or node.offset or {0, 0}
+		px, py = home[1] or 0, home[2] or 0
+	elseif mode ~= 'exact' and type(node.offset) == 'table' then
+		px, py = x + (node.offset[1] or 0), y + (node.offset[2] or 0)
+	end
 	local scale = type(node.scale) == 'table' and node.scale or {1, 1}
-	return text:create({
-		font =   font[1],
-		bank =   font[2],
-		align =  font[3],
-		text =   node.text,
-		x =      offset[1] or 0,
-		y =      offset[2] or 0,
-		scaleX = scale[1] or 1,
-		scaleY = scale[2] or 1,
-		r =      font[4],
-		g =      font[5],
-		b =      font[6],
-		a =      font[7],
-		xshear = node.xshear or 0,
-		angle  = node.angle or 0,
-		layerno = node.layerno,
-	})
-end
-
-local function f_clampLayerno(...)
-	for i = 1, select('#', ...) do
-		local n = tonumber(select(i, ...))
-		if n ~= nil then
-			n = math.floor(n)
-			if n < -1 then n = -1 elseif n > 2 then n = 2 end
-			return n
+	textImgSetLocalcoord(t.ti, dojo.vislcx, dojo.mtlcy)
+	local w = mode == 'wrap' and node.window or nil
+	if type(w) == 'table' and w[1] ~= w[3] then
+		-- Both corners from x, y; the engine takes x1, y1, x2, y2.
+		textImgSetWindow(t.ti, x + w[1], y + w[2], x + w[3], y + w[4])
+		if not t.wrap then
+			textImgSetTextWrap(t.ti, true)
+			t.wrap, t.text = true, nil
 		end
 	end
-	return 0
+	-- MUGEN nudge: align -1 text sits one unit further right.
+	textImgSetPos(t.ti, px + (t.align == -1 and 1 or 0), py)
+	textImgSetScale(t.ti, scale[1] or 1, scale[2] or 1)
+	-- The engine wraps text when it is set, so a new canvas width sets it again.
+	if str ~= t.text or t.lcx ~= dojo.vislcx then
+		textImgSetText(t.ti, str)
+		t.text, t.lcx = str, dojo.vislcx
+	end
+	textImgDraw(t.ti)
 end
 
---create text
-function text:create(t)
-	local t = t or {}
-	t.font = t.font or -1
-	t.bank = t.bank or 0
-	t.align = t.align or 0
-	t.text = t.text or ''
-	t.x = t.x
-	t.y = t.y
-	if t.pos ~= nil then
-	t.x = t.pos[1]
-	t.y = t.pos[2]
-	end
-	t.scaleX = t.scaleX or 1
-	t.scaleY = t.scaleY or 1
-	if t.scale ~= nil then
-	t.scaleX = t.scale[1] or 1
-	t.scaleY = t.scale[2] or 1
-	end
-	t.r = t.r or 255
-	t.g = t.g or 255
-	t.b = t.b or 255
-	t.a = t.a or 255
-	t.height = t.height or -1
-	if t.window == nil then t.window = {
-	0,0,0,0} end
-	t.xshear = t.xshear or 0
-	t.angle = t.angle or 0
-		if t.ti == nil then
-	t.ti = textImgNew()
-		end
-	setmetatable(t, self)
-	self.__index = self
-	if t.font ~= -1 and motif.Fnt[t.font] ~= nil then
-		textImgSetFont(t.ti, motif.Fnt[t.font])
-	end
-	-- Localcoord first, matching the engine's SetTextSprite order.
-		textImgSetLocalcoord(t.ti, dojo.f_localcoord())
-	textImgSetBank(t.ti, t.bank)
-	textImgSetAlign(t.ti, t.align)
-	textImgSetText(t.ti, t.text)
-	textImgSetColor(t.ti, t.r, t.g, t.b, t.a)
-	textImgSetPos(t.ti, t.x + f_alignOffset(t.align), t.y)
-	textImgSetScale(t.ti, t.scaleX, t.scaleY)
-	textImgSetWindow(t.ti, t.window[1], t.window[2], t.window[3] - t.window[1], t.window[4] - t.window[2])
-	textImgSetLayerno(t.ti, f_clampLayerno(t.layerno))
-	textImgSetXShear(t.ti, t.xshear)
-	textImgSetAngle(t.ti, t.angle)
-	return t
-end
-
---update text
-function text:update(t)
-	if type(t) == "table" then
-		local ok = false
-		local fontChange = false
-		for k, v in pairs(t) do
-			if self[k] ~= v then
-				if k == 'font' or k == 'height' then
-					fontChange = true
-				end
-				self[k] = v
-				ok = true
+-- An art node's anim (anim action, else spr), cached on the node; Dojo's own art by default.
+local function f_anim(node, sffData, anims)
+	if node.AnimData == nil then
+		local spr = node.spr
+		if type(spr) == 'string' then
+			if spr == '' then
+				spr = nil
+			else
+				spr = {tonumber(spr:match('^([0-9]+)')), 0}
+			end
+		elseif type(spr) == 'table' and #spr == 1 then
+			if type(spr[1]) == 'string' then
+				spr = {tonumber(spr[1]:match('^([0-9]+)')), 0}
+			else
+				spr = {spr[1], 0}
 			end
 		end
-		if not ok then return end
-		if fontChange and self.font ~= -1 and motif.Fnt[self.font] ~= nil then
-			textImgSetFont(self.ti, motif.Fnt[self.font])
+		anims = anims or dojoAnims
+		if type(node.anim) == 'number' and node.anim >= 0 and anims[node.anim] ~= nil then
+			node.AnimData = animNew(sffData or dojoSff, anims[node.anim])
+		elseif type(spr) == 'table' and #spr > 0 then
+			node.AnimData = animNew(sffData or dojoSff, spr[1] .. ', ' .. spr[2] .. ', 0, 0, -1')
+		else
+			node.AnimData = animNew(sffData or dojoSff, '-1,0, 0,0, -1')
 		end
-		textImgSetLocalcoord(self.ti, dojo.f_localcoord())
-		textImgSetBank(self.ti, self.bank)
-		textImgSetAlign(self.ti, self.align)
-		textImgSetText(self.ti, self.text)
-		textImgSetColor(self.ti, self.r, self.g, self.b, self.a)
-		textImgSetPos(self.ti, self.x + f_alignOffset(self.align), self.y)
-		textImgSetScale(self.ti, self.scaleX, self.scaleY)
-		textImgSetWindow(self.ti, self.window[1], self.window[2], self.window[3] - self.window[1], self.window[4] - self.window[2])
-		textImgSetXShear(self.ti, self.xshear)
-		textImgSetAngle(self.ti, self.angle)
-	else
-		self.text = t
-		textImgSetLocalcoord(self.ti, dojo.f_localcoord())
-		textImgSetText(self.ti, self.text)
 	end
-
-	return self
+	return node.AnimData
 end
 
--- Re-commit every field after an aspect change; :update skips unchanged fields.
-function text:relayout(x, y)
-	if x ~= nil then self.x = x end
-	if y ~= nil then self.y = y end
-	textImgSetLocalcoord(self.ti, dojo.f_localcoord())
-	textImgSetPos(self.ti, self.x + f_alignOffset(self.align), self.y)
-	textImgSetScale(self.ti, self.scaleX, self.scaleY)
-	textImgSetWindow(self.ti, self.window[1], self.window[2], self.window[3] - self.window[1], self.window[4] - self.window[2])
-	return self
-end
-
---draw text
-function text:draw()
-	if self.font == -1 then return end
-		textImgDraw(self.ti)
-	return self
-end
-
--- Place an anim from its node and origin; localcoord first since pos and scale divide by it.
-local function f_placeAnim(a, node, x, y)
+-- Draw an art node at x, y plus offset, clipped to its window; palfx tints, sx overrides x scale.
+local function f_drawAnim(node, x, y, palfx, sx)
+	if type(node) ~= 'table' then
+		return
+	end
+	local a = f_anim(node)
 	local offset = type(node.offset) == 'table' and node.offset or {0, 0}
-	local scale = type(node.scale) == 'table' and node.scale or {1.0, 1.0}
-	animSetLocalcoord(a, dojo.f_localcoord())
-	animSetPos(a, offset[1] + (x or 0), offset[2] + (y or 0))
-	animSetScale(a, scale[1], scale[2])
+	local scale = type(node.scale) == 'table' and node.scale or {1, 1}
+	local px, py = x + offset[1], y + offset[2]
+	if palfx ~= nil then
+		animReset(a)
+		animSetPalFX(a, {time = 1, add = palfx.add, mul = palfx.mul, sinadd = palfx.sinadd,
+			invertall = palfx.invertall, color = palfx.color})
+	end
+	animSetLocalcoord(a, dojo.vislcx, dojo.mtlcy)
+	animSetPos(a, px, py)
+	animSetScale(a, sx or scale[1], scale[2])
 	animSetFacing(a, node.facing or 1)
-	animSetWindow(a, 0, 0, dojo.vislcx, dojo.mtlcy)
+	local w = node.window
+	if type(w) == 'table' and (w[1] ~= 0 or w[2] ~= 0 or w[3] ~= 0 or w[4] ~= 0) then
+		animSetWindow(a, px + w[1], py + w[2], px + w[3], py + w[4])
+	else
+		animSetWindow(a, 0, 0, dojo.vislcx, dojo.mtlcy)
+	end
 	animSetLayerno(a, f_clampLayerno(node.layerno))
 	animUpdate(a)
-	return a
+	animDraw(a)
 end
 
-local function f_loadAnimData(node, x, y, sffOverride, animsOverride)
-	local node = type(node) == 'table' and node or {}
-	local sprData = sffOverride or dojoSff
-	local animData = animsOverride or dojoAnims
-	local offset = type(node.offset) == 'table' and node.offset or {0, 0}
-	local scale = type(node.scale) == 'table' and node.scale or {1.0, 1.0}
-	local spr = node.spr
-	if type(spr) == 'string' then
-		if spr == '' then
-			spr = nil
-		else
-			spr = {tonumber(spr:match('^([0-9]+)')), 0}
-		end
-	elseif type(spr) == 'table' and #spr == 1 then
-		if type(spr[1]) == 'string' then
-			spr = {tonumber(spr[1]:match('^([0-9]+)')), 0}
-		else
-			spr = {spr[1], 0}
-		end
-	end
-	local a
-	if type(node.anim) == 'number' and node.anim >= 0 and animData[node.anim] ~= nil then
-		a = animNew(sprData, animData[node.anim])
-	elseif type(spr) == 'table' and #spr > 0 then
-		a = animNew(sprData, spr[1] .. ', ' .. spr[2] .. ', 0, 0, -1')
-	else
-		a = animNew(sprData, '-1,0, 0,0, -1')
-	end
-	f_placeAnim(a, node, x, y)
-	return a
-end
-
-local t_glyphAnims = {}
-local glyphSffOk = nil
-local function f_glyphAnim(sub, key)
-	local g = motif.glyphs[key]
-	if g == nil then
-		return nil
-	end
-	if type(g.Spr) ~= 'table' or tonumber(g.Spr[1]) == nil or tonumber(g.Spr[1]) < 0 then
-		return g.AnimData
-	end
-	if glyphSffOk == nil then
-		-- Only use private glyph anims once the motif's glyph sff is confirmed usable.
-		local ok, info = pcall(function()
-			return animGetSpriteInfo(animNew(motif.GlyphsSff, g.Spr[1] .. ', ' .. g.Spr[2] .. ', 0, 0, -1'), g.Spr[1], g.Spr[2])
-		end)
-		glyphSffOk = ok and info ~= nil
-		if not glyphSffOk then
-			print('Dojo: motif glyph sprites are unreadable; step palfx will not apply to glyphs.')
-		end
-	end
-	if not glyphSffOk then
-		return g.AnimData
-	end
-	local id = sub .. '|' .. key
-	if t_glyphAnims[id] == nil then
-		t_glyphAnims[id] = animNew(motif.GlyphsSff, g.Spr[1] .. ', ' .. g.Spr[2] .. ', 0, 0, -1')
-	end
-	return t_glyphAnims[id]
-end
-
---;===========================================================
---; main.lua
---;===========================================================
--- Resolve a config/lesson character into the roster (excluded from random); nil when blank or unloadable.
-local function f_charRefFor(path, what)
-	if path == nil or path == '' then
-		return nil
-	end
-	local key = path:lower()
-	if main.t_charDef[key] == nil then
-		main.f_addChar(path .. ', order = 0, ordersurvival = 0, exclude = 1', true, false)
-	end
-	if main.t_charDef[key] == nil then
-		print('Dojo: ' .. what .. ' (' .. path .. ') could not be loaded.')
-	end
-	return main.t_charDef[key]
-end
-
--- Resolve a lesson stage into a stage ref; nil when blank or unloadable.
-local function f_stageRefFor(path, what)
-	if path == nil or path == '' then
-		return nil
-	end
-	local ref = main.t_stageDef[path:lower()]
-	if ref == nil then
-		ref = main.f_addStage(path)
-	end
-	if ref == nil then
-		print('Dojo: ' .. what .. ' (' .. path .. ') could not be loaded.')
-	end
-	return ref
-end
-
--- Resolve every forced Game Tutorial P1, P2 and stage (TutorialPlayerChar, each playerchar / dummychar / stage) on entering the track.
-local function f_resolvePlayerChars()
-	dojo.playerRef = f_charRefFor(dojo.profile.playerCharPath, 'TutorialPlayerChar')
-	if dojo.playerRef == nil then
-		dojo.profile.playerCharPath = ''
-	end
-	for _, l in ipairs(dojo.systemLessons) do
-		if l.playerchar ~= nil and l.playerref == nil and not l.playercharFailed then
-			l.playerref = f_charRefFor(l.playerchar, 'playerchar of "' .. l.name .. '"')
-			l.playercharFailed = l.playerref == nil
-		end
-		if l.dummychar ~= nil and l.dummyref == nil and not l.dummycharFailed then
-			l.dummyref = f_charRefFor(l.dummychar, 'dummychar of "' .. l.name .. '"')
-			l.dummycharFailed = l.dummyref == nil
-		end
-		if l.stage ~= nil and l.stageref == nil and not l.stageFailed then
-			l.stageref = f_stageRefFor(l.stage, 'stage of "' .. l.name .. '"')
-			l.stageFailed = l.stageref == nil
-		end
-	end
-end
-
--- Select screen title: track itemname, then legacy itemname, then profile, then label.
-local function f_selectTitle(track)
-	local t = motif.select_info.title.text or {}
-	local tr = dojo.t_tracks[track]
-	for _, k in ipairs({tr.itemname, tr.legacy or tr.itemname, dojo.profile.title}) do
-		if type(t[k]) == 'string' and t[k] ~= '' then
-			return t[k]
-		end
-	end
-	return dojo.profile.label
-end
-
--- Shared track setup: endless single-character match vs a dummy, with the track's profile in force.
-local function f_setupMode(track)
-	dojo.f_useProfile(dojo.t_profiles[dojo.t_tracks[track].profile])
-	dojo.track = track
-	dojo.gameStage = nil
-	--main.lifebar.p1score = true
-	--main.lifebar.p2ailevel = true
-	main.motif.dialogue = false
-	main.roundTime = -1
-	if dojo.profile.stagePath == '' then
-		main.stageMenu = true
-	end
-	main.teamMenu[1].ratio = false
-	main.teamMenu[1].simul = false
-	main.teamMenu[1].single = true
-	main.teamMenu[1].tag = false
-	main.teamMenu[1].turns = false
-	main.teamMenu[2].single = true
-	main.matchWins.draw = {0, 0}
-	main.matchWins.simul = {0, 0}
-	main.matchWins.single = {0, 0}
-	main.matchWins.tag = {0, 0}
-	textImgSetText(motif.select_info.title.TextSpriteData, f_selectTitle(track))
-	remapInput(1, getLastInputController())
-	remapInput(getLastInputController(), 1)
-	setGameMode(dojo.profile.gamemode)
-	setHomeTeam(1)
-end
-
--- Select screen picks P1, and P2 unless the profile forces a dummy.
-local function f_selectScreenTrack(track)
-	f_setupMode(track)
-	dojo.dummyRef = f_charRefFor(dojo.profile.dummyPath, dojo.profile.dummyKey)
-	if dojo.dummyRef ~= nil then
-		main.forceChar[2] = {dojo.dummyRef}
-	end
-	main.selectMenu[2] = true
-	hook.run("main.t_itemname")
-	return start.f_selectMode
-end
-
--- Main menu entries per track, registered at file end when enabled in [Modes].
-dojo.t_tracks.trials.start = function()
-	return f_selectScreenTrack('trials')
-end
-
-dojo.t_tracks.combined.start = function()
-	return f_selectScreenTrack('combined')
-end
-
-dojo.t_tracks.chars.start = function()
-	return f_selectScreenTrack('chars')
-end
-
--- Game Tutorial: skip the select screen unless config leaves P1, dummy or stage blank; gametutorial.lua runs the matches.
-dojo.t_tracks.game.start = function()
-	f_setupMode('game')
-	f_resolvePlayerChars()
-	dojo.dummyRef = f_charRefFor(dojo.profile.dummyPath, 'TutorialDummy')
-	main.selectMenu[1] = dojo.playerRef == nil
-	if main.selectMenu[1] then
-		if dojo.dummyRef ~= nil then
-			main.forceChar[2] = {dojo.dummyRef}
-		end
-		main.selectMenu[2] = true
-	else
-		main.selectMenu[2] = false
-		-- No select screen means no stage select either; a blank TutorialStage is the engine's pick.
-		main.stageMenu = false
-	end
-	main.luaPath = modulePath .. 'gametutorial.lua'
-	hook.run("main.t_itemname")
-	return start.f_selectMode
-end
-
--- The profile in force's UI section. Reassigned by f_useProfile; every function below shares it.
-local ui = dojo.ui
-
--- Walk to a dojo.def node, creating any missing levels.
-local function f_node(t, ...)
-	local node = t
-	for i = 1, select('#', ...) do
-		local k = select(i, ...)
-		if type(node[k]) ~= 'table' then node[k] = {} end
-		node = node[k]
-	end
-	return node
-end
-
--- Categories menu.item / .header can restyle: all, other, and declared chapter ids.
-local t_menuStructural = {text = true, bg = true, active = true, selected = true, locked = true,
-	overlay = true, value = true, spacing = true, offset = true}
-local function f_menuCats(m)
-	local t, seen = {}, {}
-	for _, c in ipairs(dojo.t_menuCats) do t[#t + 1] = c; seen[c] = true end
-	for _, group in ipairs({'item', 'header'}) do
-		if type(m[group]) == 'table' then
-			for k, v in pairs(m[group]) do
-				if type(k) == 'string' and type(v) == 'table' and not t_menuStructural[k] and not seen[k] then
-					t[#t + 1] = k; seen[k] = true
-				end
-			end
-		end
-	end
-	return t
-end
-
---;===========================================================
---; UI build
---;===========================================================
--- UI build steps, run once per profile from f_buildProfile.
-
--- Fill menu defaults a def predating the lesson select menu lacks.
-local function f_uiMenuDefaults()
-	local m = f_node(ui, 'menu')
-	if type(m.pos) ~= 'table' then m.pos = {0, 0} end
-	if type(m.spacing) ~= 'table' then m.spacing = {0, 20} end
-	m.visibleitems = math.max(1, tonumber(m.visibleitems) or 10)
-	m.layerno = tonumber(m.layerno) or 2
-	m.headerdisplay = tostring(m.headerdisplay or 'default'):lower()
-	if m.headerdisplay ~= 'sidebyside' then m.headerdisplay = 'default' end
-	if type(f_node(m, 'header').spacing) ~= 'table' then m.header.spacing = {120, 0} end	if f_node(m, 'header', 'value').text == nil then m.header.value.text = '%s' end
-	for _, key in ipairs({'text', 'value', 'bg'}) do
-		local base, act = f_node(m, 'header', key), f_node(m, 'header', 'active', key)
-		for k, v in pairs(base) do
-			if act[k] == nil then act[k] = v end
-		end
-	end
-	-- Rows a gated file has not opened yet ([Gating] in config.ini) inherit the plain row unless restyled.
-	do
-		local base, lk = f_node(m, 'item', 'text'), f_node(m, 'item', 'locked', 'text')
-		for k, v in pairs(base) do
-			if lk[k] == nil then lk[k] = v end
-		end
-	end
-	for _, path in ipairs({
-		{'bg'}, {'front'}, {'cursor'}, {'header'}, {'header', 'bg'}, {'header', 'active', 'bg'},
-		{'item', 'bg'}, {'item', 'active', 'bg'},
-		{'status', 'cleared'}, {'status', 'uncleared'}, {'status', 'locked'}, {'arrow', 'up'}, {'arrow', 'down'},
-	}) do
-		local n = f_node(m, unpack(path))
-		if type(n.offset) ~= 'table' then n.offset = {0, 0} end
-		if n.layerno == nil then n.layerno = m.layerno end
-	end
-	for _, path in ipairs({
-		{'title'}, {'besttime'}, {'header', 'text'}, {'header', 'value'},
-		{'header', 'active', 'text'}, {'header', 'active', 'value'},
-		{'item', 'text'}, {'item', 'active', 'text'}, {'item', 'selected', 'text'}, {'item', 'locked', 'text'},
-		{'status', 'cleared'}, {'status', 'uncleared'}, {'status', 'locked'}, {'arrow', 'up'}, {'arrow', 'down'},
-	}) do
-		local n = f_node(m, unpack(path))
-		if type(n.offset) ~= 'table' then n.offset = {0, 0} end
-		if type(n.font) ~= 'table' then n.font = {-1} end
-		if type(n.scale) ~= 'table' then n.scale = {1, 1} end
-		if n.text == nil then n.text = '' end
-		if n.layerno == nil then n.layerno = m.layerno end
-	end
-	if type(f_node(m, 'status').offset) ~= 'table' then m.status.offset = {0, 0} end
-	-- Active row overlay: rect under the cursor row, window relative to the row; zero size draws nothing.
-	do
-		local ro = f_node(m, 'item', 'active', 'overlay')
-		if type(ro.window) ~= 'table' then ro.window = {0, 0, 0, 0} end
-		if type(ro.col) ~= 'table' then ro.col = {255, 255, 255} end
-		if type(ro.alpha) ~= 'table' then ro.alpha = {32, 255} end
-		if ro.visible == nil then ro.visible = true end
-		ro.layerno = tonumber(ro.layerno) or m.layerno
-	end
-	for _, cat in ipairs(f_menuCats(m)) do
-		for _, path in ipairs({
-			{'item', 'text'}, {'item', 'bg'},
-			{'item', 'active', 'text'}, {'item', 'active', 'bg'}, {'item', 'active', 'overlay'},
-			{'item', 'selected', 'text'},
-			{'header', 'text'}, {'header', 'value'}, {'header', 'bg'},
-			{'header', 'active', 'text'}, {'header', 'active', 'value'}, {'header', 'active', 'bg'},
-		}) do
-			local group = path[1]
-			local rest = {}
-			for i = 2, #path, 1 do rest[#rest + 1] = path[i] end
-			local declared = m[group] ~= nil and m[group][cat] or nil
-			for _, k in ipairs(rest) do
-				declared = type(declared) == 'table' and declared[k] or nil
-			end
-			if type(declared) == 'table' then
-				local base = f_node(m, unpack(path))
-				for k, v in pairs(base) do
-					if declared[k] == nil then declared[k] = v end
-				end
-			end
-		end
-	end
-	local o = f_node(m, 'overlay')
-	if type(o.window) ~= 'table' then o.window = {0, 0, dojo.mtlcx, dojo.mtlcy} end
-	if type(o.col) ~= 'table' then o.col = {0, 0, 0} end
-	if type(o.alpha) ~= 'table' then o.alpha = {0, 128} end
-	o.layerno = tonumber(o.layerno) or 0
-end
-
-local function f_palfxDefaults(fx)
-	if type(fx.add) ~= 'table' then fx.add = {0, 0, 0} end
-	if type(fx.mul) ~= 'table' then fx.mul = {256, 256, 256} end
-	if type(fx.sinadd) ~= 'table' then fx.sinadd = {0, 0, 0, 0} end
-	fx.invertall = tonumber(fx.invertall) or 0
-	fx.color = tonumber(fx.color) or 256
-	return fx
-end
-local function f_uiStepDefaults()
-for _, sub in ipairs({'upcomingstep', 'currentstep', 'completedstep'}) do
-	for _, layout in ipairs({'vertical', 'horizontal'}) do
-		f_palfxDefaults(f_node(ui, sub, layout, 'bg', 'palfx'))
-		f_palfxDefaults(f_node(ui, sub, layout, 'glyphs', 'palfx'))
-		local paths = {{'bg'}}
-		if layout == 'horizontal' then paths = {{'bg'}, {'bg', 'tail'}, {'bg', 'head'}} end
-		for _, path in ipairs(paths) do
-			local n = f_node(ui, sub, layout, unpack(path))
-			if type(n.offset) ~= 'table' then n.offset = {0, 0} end
-			if type(n.scale) ~= 'table' then n.scale = {1, 1} end
-			n.offset[1] = tonumber(n.offset[1]) or 0
-			n.offset[2] = tonumber(n.offset[2]) or 0
-			n.scale[1] = tonumber(n.scale[1]) or 1
-			n.scale[2] = tonumber(n.scale[2]) or 1
-		end
-	end
-end
--- Glyph placement is driven entirely off these, on every step of every Lesson.
-for _, layout in ipairs({'vertical', 'horizontal'}) do
-	local g = f_node(ui, 'glyphs', layout)
-	if type(g.offset) ~= 'table' then g.offset = {0, 0} end
-	if type(g.scale) ~= 'table' then g.scale = {1, 1} end
-	if type(g.spacing) ~= 'table' then g.spacing = {0, 0} end
-	g.align = tonumber(g.align) or 1
-	if layout == 'horizontal' then g.align = 1 end
-end
-
--- The palfx the select screen grays portraits with.
-f_palfxDefaults(f_node(ui, 'selscreenpalfx'))
-end
-
---;===========================================================
---; Anchors
---;===========================================================
--- Anchor: left keeps x, right keeps distance to the right edge, center keeps the fraction; inferred if unset.
-local t_anchorFactor = {left = 0, center = 0.5, right = 1}
-
-local function f_inferAnchor(x)
-	if x <= dojo.mtlcx / 3 then
-		return 'left'
-	elseif x >= dojo.mtlcx * 2 / 3 then
-		return 'right'
-	end
-	return 'center'
-end
-
--- Reads <node>.anchor, falling back to inference from the authored origin.
-local function f_anchorOf(node, x)
-	local a = node ~= nil and node.anchor or nil
-	if a ~= nil then
-		a = tostring(a):lower()
-		if t_anchorFactor[a] ~= nil then
-			return a
-		end
-	end
-	return f_inferAnchor(x)
-end
-
--- Authored x values and how each moves, kept pristine so relayouts never drift; one list per profile.
-local t_anchored = {}
-
--- An element origin: one x that moves as a unit with the node's anchor.
-local function f_anchorPos(node, key)
-	if type(node) ~= 'table' or type(node[key]) ~= 'table' or type(node[key][1]) ~= 'number' then
-		return
-	end
-	local pos = node[key]
-	t_anchored[#t_anchored + 1] = {t = pos, i = 1, orig = pos[1], anchor = f_anchorOf(node, pos[1])}
-end
-
--- Anchor a canvas-space window edge-to-edge so it keeps its margins at any aspect.
-local function f_anchorSpan(node, key)
-	if type(node) ~= 'table' or type(node[key]) ~= 'table' or type(node[key][3]) ~= 'number' then
-		return
-	end
-	local w = node[key]
-	t_anchored[#t_anchored + 1] = {t = w, i = 1, orig = w[1], anchor = 'left'}
-	t_anchored[#t_anchored + 1] = {t = w, i = 3, orig = w[3], anchor = 'right'}
-end
-
-local function f_uiAnchors()
-	t_anchored = {}
-	f_anchorPos(f_node(ui, 'counter'), 'pos')
-	f_anchorPos(f_node(ui, 'totaltimer'), 'pos')
-	f_anchorPos(f_node(ui, 'currenttimer'), 'pos')
-	-- Defaulted here, not in f_uiTeach, since an origin missing at this point is never anchored.
-	local rep = f_node(ui, 'repcounter')
-	if type(rep.pos) ~= 'table' then rep.pos = {dojo.mtlcx / 2, 40} end
-	f_anchorPos(rep, 'pos')
-	f_anchorPos(f_node(ui, 'reset', 'text'), 'pos')
-	f_anchorPos(f_node(ui, 'success'), 'pos')
-	f_anchorPos(f_node(ui, 'allclear'), 'pos')
-	f_anchorPos(f_node(ui, 'textbox'), 'pos')
-	f_anchorPos(f_node(ui, 'menu'), 'pos')
-	for _, layout in ipairs({'vertical', 'horizontal'}) do
-		f_anchorPos(f_node(ui, 'title', layout), 'pos')
-		f_anchorPos(f_node(ui, 'steps', layout), 'pos')
-		f_anchorSpan(f_node(ui, 'steps', layout, 'window'), 'withouttextbox')
-		f_anchorSpan(f_node(ui, 'steps', layout, 'window'), 'withtextbox')
-	end
-	f_anchorSpan(f_node(ui, 'menu', 'overlay'), 'window')
-end
-
--- Writes every anchored x for the current canvas width. Returns whether anything actually moved.
-local function f_applyAnchors()
-	local delta = dojo.anchordelta
-	local moved = false
-	for _, v in ipairs(t_anchored) do
-		local x = v.orig + delta * t_anchorFactor[v.anchor]
-		if v.t[v.i] ~= x then
-			v.t[v.i] = x
-			moved = true
-		end
-	end
-	return moved
-end
-
--- f_buildProfile lays out for the current aspect; f_syncAspect relayouts when a stage changes it.
-
--- Elements cache their Anim on .AnimData; p is held by reference so relayouts move them.
-local t_elems = {}
-local function f_uiElems()
-t_elems = {
-	{n = f_node(ui, 'steps', 'vertical', 'bg'),   p = ui.steps.vertical.pos},
-	{n = f_node(ui, 'steps', 'horizontal', 'bg'), p = ui.steps.horizontal.pos},
-	{n = f_node(ui, 'success', 'bg'),                  p = ui.success.pos},
-	{n = f_node(ui, 'success', 'front'),               p = ui.success.pos},
-	{n = f_node(ui, 'allclear', 'bg'),                 p = ui.allclear.pos},
-	{n = f_node(ui, 'allclear', 'front'),              p = ui.allclear.pos},
-	{n = f_node(ui, 'textbox', 'bg'),                  p = ui.textbox.pos},
-	{n = f_node(ui, 'textbox', 'front'),               p = ui.textbox.pos},
-}
-t_elems[#t_elems + 1] = {n = f_node(ui, 'menu', 'bg'),    p = ui.menu.pos}
-t_elems[#t_elems + 1] = {n = f_node(ui, 'menu', 'front'), p = ui.menu.pos}
-for _, path in ipairs({
-	{'cursor'}, {'header', 'bg'}, {'item', 'bg'}, {'item', 'active', 'bg'},
-	{'status', 'cleared'}, {'status', 'uncleared'}, {'status', 'locked'}, {'arrow', 'up'}, {'arrow', 'down'},
-}) do
-	t_elems[#t_elems + 1] = {n = f_node(ui, 'menu', unpack(path))}
-end
-for _, cat in ipairs(f_menuCats(ui.menu)) do
-	for _, path in ipairs({{'item', 'bg'}, {'item', 'active', 'bg'}, {'header', 'bg'}, {'header', 'active', 'bg'}}) do
-		local n = ui.menu[path[1]][cat]
-		for i = 2, #path, 1 do
-			n = type(n) == 'table' and n[path[i]] or nil
-		end
-		if type(n) == 'table' then
-			t_elems[#t_elems + 1] = {n = n}
-		end
-	end
-end
-for _, layout in ipairs({'vertical', 'horizontal'}) do
-	t_elems[#t_elems + 1] = {n = f_node(ui, 'title', layout, 'bg'),    p = ui.title[layout].pos}
-	t_elems[#t_elems + 1] = {n = f_node(ui, 'title', layout, 'front'), p = ui.title[layout].pos}
-end
-for _, sub in ipairs({'upcomingstep', 'currentstep', 'completedstep'}) do
-	t_elems[#t_elems + 1] = {n = f_node(ui, sub, 'vertical', 'bg')}
-	t_elems[#t_elems + 1] = {n = f_node(ui, sub, 'horizontal', 'bg')}
-	t_elems[#t_elems + 1] = {n = f_node(ui, sub, 'horizontal', 'bg', 'tail')}
-	t_elems[#t_elems + 1] = {n = f_node(ui, sub, 'horizontal', 'bg', 'head')}
-end
-for _, v in ipairs(t_elems) do
-	v.n.AnimData = f_loadAnimData(v.n, v.p ~= nil and v.p[1] or nil, v.p ~= nil and v.p[2] or nil)
-	main.f_loadingRefresh()
-end
-end
-
--- Lesson menu text objects, one per visible row per style, built once at load.
-local function f_uiMenuDraw()
-	local m = ui.menu
-	local d = {
-		title = f_newText(m.title),
-		arrowup = f_newText(m.arrow.up),
-		arrowdown = f_newText(m.arrow.down),
-		rows = {},
-		besttime = {},
-		cleared = {},
-		uncleared = {},
-		locked = {},
-	}
-	for i = 1, m.visibleitems, 1 do
-		d.besttime[i] = f_newText(m.besttime)
-		d.cleared[i] = f_newText(m.status.cleared)
-		d.uncleared[i] = f_newText(m.status.uncleared)
-		d.locked[i] = f_newText(m.status.locked)
-	end
-	dojo.menuDraw = d
-end
-
--- Re-derive glyph positions from their original terms after an anchor move.
-function dojo.f_relayoutGlyphs()
-	if dojo.data == nil or type(dojo.data.lessons) ~= 'table' then
-		return
-	end
-	for _, layout in ipairs({'vertical', 'horizontal'}) do
-		local ox = ui.steps[layout].pos[1] + ui.glyphs[layout].offset[1]
-		local oy = ui.steps[layout].pos[2] + ui.glyphs[layout].offset[2]
-		for _, lesson in ipairs(dojo.data.lessons) do
-			for _, step in ipairs(lesson.steps or {}) do
-				local gl = type(step.glyphline) == 'table' and step.glyphline[layout] or nil
-				if type(gl) == 'table' then
-					for m = 1, #gl.glyph, 1 do
-						if motif.glyphs[gl.glyph[m]] ~= nil and gl.pos[m] ~= nil then
-							gl.pos[m][1] = math.floor(ox + gl.alignOffset[m] + gl.lengthOffset[m])
-							gl.pos[m][2] = oy
-						end
-					end
-				end
-			end
-		end
-	end
-end
-
--- Relayout for the current aspect; cheap no-op when unchanged, called where drawing happens.
-function dojo.f_syncAspect()
-	local vislcx = f_vislcx(f_screenAspect())
-	if vislcx == dojo.vislcx then
-		return false
-	end
-	dojo.vislcx = vislcx
-	dojo.anchordelta = vislcx - dojo.mtlcx
-	f_applyAnchors()
-	-- Re-place every anim; animReset would otherwise restore the old localcoord and origin.
-	for _, v in ipairs(t_elems) do
-		if v.n.AnimData ~= nil then
-			f_placeAnim(v.n.AnimData, v.n, v.p ~= nil and v.p[1] or nil, v.p ~= nil and v.p[2] or nil)
-		end
-	end
-	-- Relayout text sprites built once with a baked position.
-	local d = dojo.menuDraw
-	if d ~= nil then
-		d.title:relayout()
-		d.arrowup:relayout()
-		d.arrowdown:relayout()
-		for _, pool in ipairs({d.besttime, d.cleared, d.uncleared, d.locked}) do
-			for _, obj in ipairs(pool) do
-				obj:relayout()
-			end
-		end
-		for _, rows in pairs(d.rows) do
-			for _, obj in pairs(rows) do
-				obj:relayout()
-			end
-		end
-	end
-	if dojo.nodatacounter ~= nil then
-		dojo.nodatacounter:relayout(ui.counter.pos[1], ui.counter.pos[2])
-	end
-	local dr = dojo.draw
-	if dr ~= nil then
-		dr.counter:relayout(ui.counter.pos[1], ui.counter.pos[2])
-		dr.totaltimer:relayout(ui.totaltimer.pos[1], ui.totaltimer.pos[2])
-		dr.currenttimer:relayout(ui.currenttimer.pos[1], ui.currenttimer.pos[2])
-		dr.reset_text:relayout(ui.reset.text.pos[1], ui.reset.text.pos[2])
-		dr.textbox_text:relayout()
-		dr.textbox_title:relayout()
-		dr.success_text:relayout()
-		dr.allclear_text:relayout()
-		for _, layout in ipairs({'vertical', 'horizontal'}) do
-			local dl = dr[layout]
-			if type(dl) == 'table' then
-				local w = ui.steps[layout].window
-				dl.windowXrange = w.withouttextbox[3] - w.withouttextbox[1]
-				dl.windowXrangeWtext = w.withtextbox[3] - w.withtextbox[1]
-				dl.title_text:relayout(
-					ui.title[layout].pos[1] + ui.title[layout].text.offset[1],
-					ui.title[layout].pos[2] + ui.title[layout].text.offset[2]
-				)
-				for _, key in ipairs({'upcomingtextline', 'currenttextline', 'completedtextline'}) do
-					for _, obj in ipairs(dl[key] or {}) do
-						obj:relayout()
-					end
-				end
-			end
-		end
-	end
-	-- Glyph runs are laid out from steps.pos, which has just moved under them.
-	dojo.f_relayoutGlyphs()
-	return true
-end
-
---;===========================================================
---; start.lua
---;===========================================================
-dojo.selectScreenPalMod = 'normal'
-
--- Current lesson / step / microstep, refreshed by f_drawer; lessonsExist is latched at round start.
-local ct, cts, ctms
-local lessonsExist = false
-
-function dojo.f_initData()
-	dojo.data = {
-		initialized = false,
-		wasPaused = false,
-		autoadvance = true,
-		removalIndex = {},
-		active = false,
-		allclear = false,
-		currentlesson = 1,
-		successlesson = nil,
-		currentlessonstep = 1,
-		currentlessonmicrostep = 1,
-		validfortickcount = 0,
-		comboCounter = 0,
-		-- No-hit steps key off state entries: stateinstance counts them, nohitinstance stops reuse.
-		stateinstance = 0,
-		laststateno = nil,
-		laststatetime = nil,
-		nohitinstance = nil,
-		projsource = {},
-		maxsteps = 0,
-		starttick = roundTime(),
-		elapsedtime = 0,
-		runValid = false,
-		-- System lessons this character is admitted to, then its own (fresh copies).
-		lessons = dojo.f_lessonsFor(start.f_getCharData(start.p[1].t_selected[1].ref)),
-		bgelemdata = {
-			vertical = {},
-			horizontal = {},
-		},
-		draw = {},
-		displaytimers = {
-			totaltimer = opts.TotalTimer ~= false,
-			lessontimer = opts[dojo.profile.timerKey] ~= false,
-		},
-	}
-
-	-- Initialize autoadvance from the player's saved preference
-	if tostring(opts.Advancement or 'autoadvance'):lower() == 'autoadvance' then
-		dojo.data.autoadvance = true
-	else
-		dojo.data.autoadvance = false
-	end
-end
-
-function dojo.f_buildMatch()
-	local valvarcheck, sumcheck, tempglyphs
-	-- Builds the lesson tables once from the UI and parsed lessons, starting with background elements.
-	for _, v in ipairs({'vertical','horizontal'}) do
-		for _, k in ipairs({'currentstep','upcomingstep','completedstep'}) do
-			local bg = dojo.ui[k][v].bg
-			dojo.data.bgelemdata[v][k .. '_bgsize'] = animGetSpriteInfo(bg.AnimData)
-			if v == 'horizontal' then
-				dojo.data.bgelemdata[v][k .. '_bgtailwidth'] = animGetSpriteInfo(bg.tail.AnimData)
-				dojo.data.bgelemdata[v][k .. '_bgheadwidth'] = animGetSpriteInfo(bg.head.AnimData)
-			end
-		end
-	end
-	
-	-- thin out the lessons according to showforvarvalpairs
-	for i = 1, #dojo.data.lessons, 1 do
-		if dojo.data.lessons[i].showforvar[1] ~= nil then
-			valvarcheck = true
-			sumcheck = 0
-			-- check every var
-			for ii = 1, #dojo.data.lessons[i].showforvar, 1 do
-				player(1)
-				-- iterate over vals
-				for iii = 1, #dojo.data.lessons[i].showforval[ii], 1 do
-					if var(dojo.data.lessons[i].showforvar[ii]) == dojo.data.lessons[i].showforval[ii][iii] then
-						sumcheck = sumcheck + 1
-					end
-				end
-			end
-			-- for every var, there should have been one hit; if not, set valvarcheck to false
-			if sumcheck ~= #dojo.data.lessons[i].showforvar then
-				valvarcheck = false
-			end
-			-- remove lessons that failed valvarcheck
-			if not valvarcheck then
-				dojo.data.removalIndex[#dojo.data.removalIndex+1] = i
-			end
-		end
-	end
-	for i = #dojo.data.removalIndex, 1, -1 do
-		table.remove(dojo.data.lessons,dojo.data.removalIndex[i])
-	end
-
-	--Obtain all of the lesson information, to include the offset positions based on whether the display layout is horizontal or vertical
-	for i = 1, #dojo.data.lessons, 1 do
-		if #dojo.data.lessons[i].steps > dojo.data.maxsteps then
-			dojo.data.maxsteps = #dojo.data.lessons[i].steps
-		end
-		for j = 1, #dojo.data.lessons[i].steps, 1 do
-			local movelistline = dojo.data.lessons[i].steps[j].glyphs
-			for kk, v in main.f_sortKeys(motif.glyphs, function(t, a, b) return string.len(a) > string.len(b) end) do
-				local s = movelistline
-				
-				-- Replace glyph tokens with <token> for later lookup in motif.glyphs.
-						
-				movelistline = s:gsub('()' .. main.f_escapePattern(kk), function(pos)
-								-- Inside a tag already; leave it to avoid nested replacements.
-								if pos > 1 and s:sub(pos - 1, pos - 1) == '<' then
-									return kk
-								end
-								local escaped = kk:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
-								return '<' .. escaped .. '>'
-							end)
-						end
-			movelistline = movelistline:gsub('%s+$', '')
-			for moves in movelistline:gmatch('(	*[^	]+)') do
-				moves = moves .. '<#>'
-				tempglyphs = {}
-				for m1, m2 in moves:gmatch('(.-)<([^<>%s]+)>') do
-		m2 = m2:gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
-		if not m2:match('^#[A-Za-z0-9]+$') and not m2:match('^/$') and not m2:match('^#$') then
-						tempglyphs[#tempglyphs+1] = m2
-					end
-				end
-				for _, layout in ipairs({'vertical','horizontal'}) do
-					if dojo.ui.glyphs[layout].align == -1 then
-						for m = #tempglyphs, 1, -1 do
-							-- Index off the slot the glyph landed in, not the new length.
-							local n = #dojo.data.lessons[i].steps[j].glyphline[layout].glyph + 1
-							dojo.data.lessons[i].steps[j].glyphline[layout].glyph[n] = tempglyphs[m]
-							dojo.data.lessons[i].steps[j].glyphline[layout].pos[n] = {0,0}
-							dojo.data.lessons[i].steps[j].glyphline[layout].width[n] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].alignOffset[n] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].lengthOffset[n] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].scale[n] = {1,1}
-						end
-					else
-						for m = 1, #tempglyphs do
-							dojo.data.lessons[i].steps[j].glyphline[layout].glyph[m] = tempglyphs[m]
-							dojo.data.lessons[i].steps[j].glyphline[layout].pos[m] = {0,0}
-							dojo.data.lessons[i].steps[j].glyphline[layout].width[m] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].alignOffset[m] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].lengthOffset[m] = 0
-							dojo.data.lessons[i].steps[j].glyphline[layout].scale[m] = {1,1}
-						end
-					end
-				end
-			end
-			for _, layout in ipairs({'vertical','horizontal'}) do
-				local lengthOffset = 0
-				local alignOffset = 0
-				local align = 1
-				local width = 0
-				--Some fonts won't give us the data we need to scale glyphs from, but sometimes that doesn't matter anyway
-				local font_def = nil
-				if layout == "vertical" and dojo.ui.glyphs.vertical.scalewithtext == "true" then
-					font_def = f_fontDef(dojo.ui.currentstep.vertical.text.font[1])
-				end
-				local glyphalign = dojo.ui.glyphs[layout].align
-				for m = 1, #dojo.data.lessons[i].steps[j].glyphline[layout].glyph, 1 do
-					if motif.glyphs[dojo.data.lessons[i].steps[j].glyphline[layout].glyph[m]] ~= nil then
-						if glyphalign == 0 then --center align
-							alignOffset = dojo.ui.glyphs[layout].offset[1] * 0.5
-						elseif glyphalign == -1 then --right align
-							alignOffset = dojo.ui.glyphs[layout].offset[1]
-						end
-						if glyphalign ~= align then
-							lengthOffset = 0
-							align = glyphalign
-						end
-						local scaleX = dojo.ui.glyphs[layout].scale[1]
-						local scaleY = dojo.ui.glyphs[layout].scale[2]
-						if glyphalign == -1 then
-							alignOffset = alignOffset - motif.glyphs[dojo.data.lessons[i].steps[j].glyphline[layout].glyph[m]].Size[1] * scaleX
-						end
-						dojo.data.lessons[i].steps[j].glyphline[layout].alignOffset[m] = alignOffset
-						if font_def ~= nil then
-							scaleY = font_def.Size[2] * dojo.ui.currentstep.vertical.text.scale[2] / motif.glyphs[dojo.data.lessons[i].steps[j].glyphline[layout].glyph[m]].Size[2]
-							scaleX = scaleY
-						end
-						dojo.data.lessons[i].steps[j].glyphline[layout].scale[m] = {scaleX, scaleY}
-						dojo.data.lessons[i].steps[j].glyphline[layout].width[m] = math.floor(motif.glyphs[dojo.data.lessons[i].steps[j].glyphline[layout].glyph[m]].Size[1] * scaleX + dojo.ui.glyphs[layout].spacing[1])
-						if glyphalign == 1 then
-							lengthOffset = lengthOffset + dojo.data.lessons[i].steps[j].glyphline[layout].width[m]
-						elseif glyphalign == -1 then
-							lengthOffset = lengthOffset - dojo.data.lessons[i].steps[j].glyphline[layout].width[m]
-						else
-							lengthOffset = lengthOffset + dojo.data.lessons[i].steps[j].glyphline[layout].width[m] / 2
-						end
-						dojo.data.lessons[i].steps[j].glyphline[layout].lengthOffset[m] = lengthOffset
-						dojo.data.lessons[i].steps[j].glyphline[layout].pos[m] = {
-							math.floor(dojo.ui.steps[layout].pos[1] + dojo.ui.glyphs[layout].offset[1] + alignOffset + lengthOffset),
-							dojo.ui.steps[layout].pos[2] + dojo.ui.glyphs[layout].offset[2]
-						}
-					end
-				end
-			end
-		end
-		if #dojo.data.lessons[i].steps > dojo.data.maxsteps then
-			dojo.data.maxsteps = #dojo.data.lessons[i].steps
-		end
-	end
-	--Pre-populate the draw table
-	dojo.draw = {
-		vertical = {},
-		horizontal = {},
-		success = 0,
-		fade = 0,
-		fadein = 0,
-		fadeout = 0,
-		fadetriggered = false,
-		textbox_text = f_newText(dojo.ui.textbox.text),
-		textbox_title = f_newText(dojo.ui.textbox.title),
-		success_text = f_newText(dojo.ui.success.text),
-		allclear = math.max(animGetLength(dojo.ui.allclear.front.AnimData), animGetLength(dojo.ui.allclear.bg.AnimData), dojo.ui.allclear.text.displaytime),
-		allclear_text = f_newText(dojo.ui.allclear.text),
-		counter = f_newText(dojo.ui.counter),
-		totaltimer = f_newText(dojo.ui.totaltimer),
-		currenttimer = f_newText(dojo.ui.currenttimer),
-		reset_text = f_newText(dojo.ui.reset.text),
-	}
-	for _, v in ipairs({'vertical','horizontal'}) do
-		dojo.draw[v] = {
-			upcomingtextline = {},
-			currenttextline = {},
-			completedtextline = {},
-			title = math.max(animGetLength(dojo.ui.title[v].front.AnimData), animGetLength(dojo.ui.title[v].bg.AnimData)),
-			--title = 100,
-			title_text = f_newText(dojo.ui.title[v].text),
-			windowXrange = dojo.ui.steps[v].window.withouttextbox[3] - dojo.ui.steps[v].window.withouttextbox[1],
-			windowYrange = dojo.ui.steps[v].window.withouttextbox[4] - dojo.ui.steps[v].window.withouttextbox[2],
-			windowXrangeWtext = dojo.ui.steps[v].window.withtextbox[3] - dojo.ui.steps[v].window.withtextbox[1],
-			windowYrangeWtext = dojo.ui.steps[v].window.withtextbox[4] - dojo.ui.steps[v].window.withtextbox[2],
-		}
-		dojo.draw[v].title_text:update({x = dojo.ui.title[v].pos[1]+dojo.ui.title[v].text.offset[1], y = dojo.ui.title[v].pos[2]+dojo.ui.title[v].text.offset[2],})
-		for i = 1, dojo.data.maxsteps, 1 do
-			dojo.draw[v].upcomingtextline[i] = f_newText(dojo.ui.upcomingstep[v].text)
-			dojo.draw[v].currenttextline[i] = f_newText(dojo.ui.currentstep[v].text)
-			dojo.draw[v].completedtextline[i] = f_newText(dojo.ui.completedstep[v].text)
-		end
-	end
-
-	-- Lesson select view; one item list backs the match-load screen and the pause menu's Lesson List.
-	dojo.selectFilter = 'all'
-	-- The engine builds one pause menu per [<Gamemode> Pause Menu] section, as menu.<gamemode>.
-	dojo.rootNode = type(menu) == 'table' and menu[dojo.profile.gamemode] or nil
-	local sub = nil
-	local stack = {dojo.rootNode}
-	while #stack > 0 do
-		local node = table.remove(stack)
-		if type(node) == 'table' and type(node.submenu) == 'table' then
-			if type(node.submenu.tutoriallist) == 'table' and type(node.submenu.tutoriallist.items) == 'table' then
-				sub = node.submenu.tutoriallist
-				break
-			end
-			for _, child in pairs(node.submenu) do
-				stack[#stack + 1] = child
-			end
-		end
-	end
-	dojo.listNode = sub
-	if sub ~= nil then
-		-- Remember what the section itself declared, so round start can put it all back.
-		if dojo.listTail == nil then
-			dojo.listTail = sub.items
-		end
-		if dojo.listLoop == nil then
-			dojo.listLoop = sub.loop
-		end
-		sub.items = dojo.f_buildSelectItems()
-		sub.item = dojo.f_firstUncleared(sub.items)
-		sub.first = 1
-		-- The Lesson List *is* the select view: hand the menu system our loop in place of its own.
-		sub.loop = function()
-			-- First frame since it was opened: start on the lesson being played.
-			if not sub.shown then
-				sub.shown = true
-				dojo.f_focusCurrentLesson(sub)
-			end
-			dojo.f_selectLoop(sub, false)
-		end
-	end
-	if dojo.rootNode ~= nil and dojo.rootItems == nil then
-		dojo.rootItems = dojo.rootNode.items
-	end
-	dojo.select = {
-		items = sub ~= nil and sub.items or dojo.f_buildSelectItems(),
-		item = 1,
-		first = 1,
-		open = false,
-	}
-	dojo.select.item = dojo.f_firstUncleared(dojo.select.items)
-
-	dojo.data.initialized = true
-end
-
-function dojo.f_dummySetup()
-	--If the tutorial initializer was successful and the round animation is completed, we will start drawing the lesson on the screen
-	player(2)
-	setAILevel(0)
-	if dojo.data.currentlesson <= #dojo.data.lessons then
-		if dojo.data.lessons[dojo.data.currentlesson].p2life > 0 then
-			mapSet('_iksys_dojoSetLife', dojo.data.lessons[dojo.data.currentlesson].p2life)
-			setLife(dojo.data.lessons[dojo.data.currentlesson].p2life)
-		elseif map('_iksys_dojoSetLife') < lifeMax() then
-			mapSet('_iksys_dojoSetLife', lifeMax())
-			setLife(lifeMax())
-		end
-	else
-		mapSet('_iksys_dojoSetLife', lifeMax())
-		setLife(lifeMax())
-	end
-	player(1)
-	if dojo.data.currentlesson <= #dojo.data.lessons then
-		if dojo.data.lessons[dojo.data.currentlesson].p1life > 0 then
-			mapSet('_iksys_dojoSetLife', dojo.data.lessons[dojo.data.currentlesson].p1life)
-			setLife(dojo.data.lessons[dojo.data.currentlesson].p1life)
-		elseif map('_iksys_dojoSetLife') < lifeMax() then
-			mapSet('_iksys_dojoSetLife', lifeMax())
-			setLife(lifeMax())
-		end
-	else
-		mapSet('_iksys_dojoSetLife', lifeMax())
-		setLife(lifeMax())
-	end
-	player(2)
-	mapSet('_iksys_dojoDummyControl', 0)
-	if not dojo.data.allclear and not dojo.data.lessons[dojo.data.currentlesson].active then
-		if dojo.data.lessons[dojo.data.currentlesson].dummymode == 'stand' then
-			mapSet('_iksys_dojoDummyMode', 0)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'crouch' then
-			mapSet('_iksys_dojoDummyMode', 1)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'jump' then
-			mapSet('_iksys_dojoDummyMode', 2)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'wjump' then
-			mapSet('_iksys_dojoDummyMode', 3)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'fjump' then
-			mapSet('_iksys_dojoDummyMode', 4)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'bjump' then
-			mapSet('_iksys_dojoDummyMode', 5)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'fwjump' then
-			mapSet('_iksys_dojoDummyMode', 6)
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummymode == 'bwjump' then
-			mapSet('_iksys_dojoDummyMode', 7)
-		end
-		-- Guard modes: none, auto (or all), afterhit (briefly after being hit), random (about half the time).
-		mapSet('_iksys_dojoGuardMode', dojo.t_guardMode[dojo.data.lessons[dojo.data.currentlesson].guardmode] or 0)
-		if dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'none' then
-			mapSet('_iksys_dojoButtonJam', 0)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'a' then
-			mapSet('_iksys_dojoButtonJam', 1)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'b' then
-			mapSet('_iksys_dojoButtonJam', 2)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'c' then
-			mapSet('_iksys_dojoButtonJam', 3)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'x' then
-			mapSet('_iksys_dojoButtonJam', 4)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'y' then
-			mapSet('_iksys_dojoButtonJam', 5)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'z' then
-			mapSet('_iksys_dojoButtonJam', 6)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'start' then
-			mapSet('_iksys_dojoButtonJam', 7)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'd' then
-			mapSet('_iksys_dojoButtonJam', 8)
-		elseif dojo.data.lessons[dojo.data.currentlesson].buttonjam == 'w' then
-			mapSet('_iksys_dojoButtonJam', 9)
-		end
-		-- Button jam delay, reset per lesson to its mode's default when unset.
-		local jt = dojo.data.lessons[dojo.data.currentlesson]
-		local jdefault = dojo.t_jumpModes[jt.dummymode] and dojo.buttonJamAirDelayDefault or dojo.buttonJamDelayDefault
-		mapSet('_iksys_dojoButtonJamInterval', jt.buttondelay or jdefault)
-		-- Every timer starts fresh, so the dummy's actions run the same from activation every time.
-		mapSet('_iksys_dojoButtonJamDelay', jt.buttondelay or jdefault)
-		mapSet('_iksys_dojoAirJamState', 0)
-		-- Frames the dummy stays on the ground between jumps in the jump dummy modes, set the same way.
-		mapSet('_iksys_dojoJumpInterval', dojo.data.lessons[dojo.data.currentlesson].jumpdelay or dojo.jumpDelayDefault)
-		mapSet('_iksys_dojoJumpDelay', 0)
-		mapSet('_iksys_dojoJumpHold', 0)
-		-- Acting dummies walk back to their dummypos distance first; corners and stand/crouch are left alone.
-		local t = dojo.data.lessons[dojo.data.currentlesson]
-		local acts = dojo.t_jumpModes[t.dummymode] or (t.buttonjam ~= nil and t.buttonjam ~= 'none')
-		mapSet('_iksys_dojoDistance', acts and (dojo.t_dummyDistance[t.dummypos] or 0) or 0)
-		mapSet('_iksys_dojoDirection', 0)
-		dojo.data.lessons[dojo.data.currentlesson].active = true
-	end
-	player(1)
-end
-
--- lesson.dummypos values the dummy keeps its distance for, as _iksys_dojoDistance values.
-dojo.t_dummyDistance = {close = 1, medium = 2, far = 3}
--- lesson.guardmode -> _iksys_dojoGuardMode (see the legend at the top of dojo.zss)
-dojo.t_guardMode = {none = 0, afterhit = 1, auto = 2, all = 2, random = 3}
--- lesson.dummymode values that count as the dummy acting, for the distance keeping above.
-dojo.t_jumpModes = {jump = true, wjump = true, fjump = true, bjump = true, fwjump = true, bwjump = true}
-
--- lesson.dummybuttondelay when a Lesson leaves it out: the gap the button jam has always used.
-dojo.buttonJamDelayDefault = 11
--- The same in the jump modes, where it counts from takeoff: attack as soon as the dummy leaves the ground.
-dojo.buttonJamAirDelayDefault = 0
--- lesson.dummyjumpdelay when a Lesson leaves it out: jump again as soon as the dummy lands.
-dojo.jumpDelayDefault = 0
-
--- The textbox portrait's anim string, from textbox.portrait.spr; nil when the def names none.
-local function f_textboxPortraitAnim()
-	local spr = dojo.ui.textbox.portrait.spr
-	if type(spr) ~= 'table' or spr[1] == nil then
-		return nil
-	end
-	return tostring(spr[1]) .. ',' .. tostring(spr[2] or 0) .. ',0,0,-1'
-end
-
-function dojo.textboxportrait()
-	-- Cached until roundStart clears it, because the selected character can change.
-	if dojo.charPortraitSff == nil then
-		local spr = loadText(getCharFileName(dojo.p1selref)):lower()
-		spr = spr:gsub('([^\r\n;]*)%s*;[^\r\n]*', '%1')
-		spr = spr:gsub('\n%s*\n', '\n')
-		spr = spr:gsub('.*sprite.*=%s*(.*sff).*', '%1')
-		dojo.charPortraitSff = sffNew(getCharFileName(dojo.p1selref):gsub('(.*)%/.*def.*', '%1/') .. spr)
-	end
-	local str = f_textboxPortraitAnim()
-	if str ~= nil then
-		dojo.ui.textbox.portrait.anim = animNew(dojo.charPortraitSff, str)
-	end
-end
-	
-function dojo.f_drawer()
-	if dojo.data.initialized and roundState() == 2 and not dojo.data.active and dojo.draw.fade == 0
-		and dojo.f_demoReady() then
-		dojo.f_dummySetup()
-		dojo.data.active = true
-		-- Demonstrations-only: whether the pair have moved since the lesson was entered.
-		dojo.data.demoOnlyPlayed = dojo.f_demoActive()
-		if dojo.f_demoOnly() and not dojo.f_demoActive() then
-			-- Demonstrations-only, before its demo: the pair stand where the fade put them while the pages
-			-- are up. The demo (f_demoOnlyGuard) sets the lesson up again, and the dummy's settings, script
-			-- and the demo script all start together then.
-			dojo.f_clearDummy()
-			dojo.data.lessons[dojo.data.currentlesson].active = false
-		else
-			dojo.f_startDummyScript(dojo.data.currentlesson)
-		end
-		-- Show a newly entered lesson's pages first, except in a speedrun.
-		-- A demo's script starts here, on the frame the dummy's script or actions do, so the two always line up.
-		dojo.f_demoBegin()
-		local lesson = dojo.data.lessons[dojo.data.currentlesson]
-		-- The pages own the frame from here: nothing of the lesson (steps, glyphs, counter, extras) shows
-		-- until they're cleared.
-		if lesson ~= nil and not lesson.pagesSeen and not dojo.f_speedrunEnabled() and not dojo.f_demoActive()
-			and dojo.f_openPages(dojo.data.currentlesson) then
-			return
-		end
-	end
-
-	if paused() and not dojo.data.wasPaused then
-		dojo.data.wasPaused = true
-	elseif not paused() then
-		dojo.data.wasPaused = false
-	end
-
-	local accwidth = 0
-	local addrow = 0
-	local layout, spacing, sub, windowXrange, windowYrange, animposx, animposy
-	local textboxwindow1, textboxwindow2, textboxwindow3, textboxwindow4, textboxtext_offset1, textboxtext_offset2
-	-- Initialize abbreviated values for readability
-	ct = dojo.data.currentlesson
-	cts = dojo.data.currentlessonstep
-	ctms = dojo.data.currentlessonmicrostep
-	layout = dojo.ui.layout
-
-	if dojo.data.active then
-		if ct <= #dojo.data.lessons and dojo.draw.success == 0 then
-
-			-- A demo hides the counter, timers and reset reminder; the clocks keep running underneath.
-			local demoHud = dojo.f_demoActive()
-			--According to motif instructions, draw the counter on screen
-			if not demoHud then
-				local trtext = dojo.ui.counter.text
-				trtext = trtext:gsub('%%s', tostring(ct)):gsub('%%t', tostring(#dojo.data.lessons))
-				dojo.draw.counter:update({text = trtext})
-				dojo.draw.counter:draw()
-			end
-			dojo.f_drawLessonExtras(ct)
-			--Logic for the stopwatches: total time spent in lesson, and time spent on this current lesson
-			if dojo.data.displaytimers.totaltimer then
-				local totaltimertext = dojo.ui.totaltimer.text
-				dojo.data.elapsedtime = roundTime() - dojo.data.starttick
-				if not demoHud then
-					local m, s, x = f_timeConvert(dojo.data.elapsedtime)
-					totaltimertext = totaltimertext:gsub('%%s', m .. ":" .. s .. ":" .. x)
-					dojo.draw.totaltimer:update({text = totaltimertext})
-					dojo.draw.totaltimer:draw()
-				end
-			end
-			if dojo.data.displaytimers.lessontimer then
-				local currenttimertext = dojo.ui.currenttimer.text
-				dojo.data.lessons[ct].elapsedtime = roundTime() - dojo.data.lessons[ct].starttick
-				if not demoHud then
-					local m, s, x = f_timeConvert(dojo.data.lessons[ct].elapsedtime)
-					currenttimertext = currenttimertext:gsub('%%s', m .. ":" .. s .. ":" .. x)
-					dojo.draw.currenttimer:update({text = currenttimertext})
-					dojo.draw.currenttimer:draw()
-				end
-			end
-
-			-- Draw lesson reset reminder if enabled
-			if dojo.ui.reset.enabled and not demoHud then
-				dojo.draw.reset_text:update({text = dojo.ui.reset.text.text})
-				dojo.draw.reset_text:draw()
-			end
-
-			-- Draw lesson step background
-			animUpdate(dojo.ui.steps[layout].bg.AnimData)
-			animDraw(dojo.ui.steps[layout].bg.AnimData)
-
-			-- Draw lesson title
-			animUpdate(dojo.ui.title[layout].bg.AnimData)
-			animDraw(dojo.ui.title[layout].bg.AnimData)
-			dojo.draw[layout].title_text:update({text = dojo.data.lessons[ct].name})
-			dojo.draw[layout].title_text:draw()
-			animUpdate(dojo.ui.title[layout].front.AnimData)
-			animDraw(dojo.ui.title[layout].front.AnimData)
-
-			local startonstep = 1
-			local drawtothisstep = #dojo.data.lessons[ct].steps
-
-			-- Draw the textbox when shown and present, shrinking the step window to fit.
-			if dojo.ui.textbox.visible == true and dojo.data.lessons[ct].textbox ~= '' then
-				windowYrange = dojo.draw[layout].windowYrangeWtext
-				windowXrange = dojo.draw[layout].windowXrangeWtext
-
-						textboxwindow1 =    dojo.ui.textbox.pos[1]+dojo.ui.textbox.overlay.window[1]
-						textboxwindow2 =    dojo.ui.textbox.pos[2]+dojo.ui.textbox.overlay.window[2]
-						textboxwindow3 =    dojo.ui.textbox.pos[1]+dojo.ui.textbox.overlay.window[3]
-						textboxwindow4 =    dojo.ui.textbox.pos[2]+dojo.ui.textbox.overlay.window[4]
-		
-	-- An unset overlay window means "the whole canvas", which is as wide as the screen is.
-	if textboxwindow3 == 0 then
-textboxwindow3 = dojo.vislcx
-	end
-	if textboxwindow4 == 0 then
-textboxwindow4 = dojo.mtlcy
-	end
-
-		if dojo.ui.textbox.overlay.RectData == nil then
-		dojo.ui.textbox.overlay.RectData = rectNew()
-				end
-		rectSetColor(dojo.ui.textbox.overlay.RectData, 
-						dojo.ui.textbox.overlay.col[1],
-						dojo.ui.textbox.overlay.col[2],
-						dojo.ui.textbox.overlay.col[3])
-		rectSetAlpha(dojo.ui.textbox.overlay.RectData, 
-						dojo.ui.textbox.overlay.alpha[1],
-						dojo.ui.textbox.overlay.alpha[2])
-		rectSetLayerno(dojo.ui.textbox.overlay.RectData, 0)
-		rectSetWindow(dojo.ui.textbox.overlay.RectData, 
-						textboxwindow1,
-						textboxwindow2,
-						textboxwindow3,
-						textboxwindow4)
-		rectSetLocalcoord(dojo.ui.textbox.overlay.RectData, dojo.f_localcoord())
-		rectDraw(dojo.ui.textbox.overlay.RectData)
-
-				animSetLocalcoord(dojo.ui.textbox.bg.AnimData, dojo.f_localcoord())
-				animUpdate(dojo.ui.textbox.bg.AnimData)
-				animDraw(dojo.ui.textbox.bg.AnimData)
-
-				-- Draw text
-				local trtext = dojo.ui.textbox.title.text
-				trtext = trtext:gsub('%%s', tostring(ct)):gsub('%%n', dojo.data.lessons[ct].name)
-				dojo.draw.textbox_title:update({text = trtext})
-				dojo.draw.textbox_title:draw()
-
-		if motif.Fnt[dojo.draw.textbox_text.font] ~= nil then
-			textImgSetFont(dojo.draw.textbox_text.ti, motif.Fnt[dojo.draw.textbox_text.font])
-		end
-
-	textboxtext_offset1 = textboxwindow1 + dojo.ui.textbox.text.window[1] + dojo.ui.textbox.text.offset[1]
-	textboxtext_offset2 = textboxwindow2 + dojo.ui.textbox.text.window[2] + dojo.ui.textbox.text.offset[2]
-
-		textImgSetText(dojo.draw.textbox_text.ti,string.format(dojo.data.lessons[ct].textbox, main.f_countSubstring(dojo.data.lessons[ct].textbox, '_')))
-		textImgSetPos(dojo.draw.textbox_text.ti, math.floor(textboxtext_offset1), math.floor(textboxtext_offset2))
-		textImgSetScale(dojo.draw.textbox_text.ti, dojo.draw.textbox_text.scaleX, dojo.draw.textbox_text.scaleY)
-		textImgSetLocalcoord(dojo.draw.textbox_text.ti, dojo.f_localcoord())
-		textImgDraw(dojo.draw.textbox_text.ti)
-
-
-				-- Portrait from its source, built once; round start clears it for the next character.
-				local por = dojo.ui.textbox.portrait
-				if por.anim == nil then
-					if dojo.ui.textbox.portrait.source == "system" then
-						local str = f_textboxPortraitAnim()
-						if str ~= nil then
-							por.anim = animNew(sff, str)
-						end
-					elseif dojo.ui.textbox.portrait.source == "char" then
-						dojo.textboxportrait()
-					end
-				end
-
-				if por.anim ~= nil then
-					animposx = textboxwindow1 + dojo.ui.textbox.portrait.offset[1]
-					animposy = textboxwindow2 + dojo.ui.textbox.portrait.offset[2]
-					local w = dojo.ui.textbox.portrait.window
-					local a = por.anim
-					animSetLocalcoord(a, dojo.f_localcoord())
-					animSetLayerno(a, 0)
-					animSetPos(a, math.floor(animposx), math.floor(animposy))
-					animSetScale(a, dojo.ui.textbox.portrait.scale[1], dojo.ui.textbox.portrait.scale[2])
-					animSetFacing(a, dojo.ui.textbox.portrait.facing)
-					animSetWindow(a, animposx + w[1], animposy + w[2], w[3] + dojo.vislcx, w[4] + dojo.mtlcy)
-					animUpdate(a)
-					animDraw(a)
-				end
-
-				-- Draw textbox front
-				animUpdate(dojo.ui.textbox.front.AnimData)
-				animDraw(dojo.ui.textbox.front.AnimData)
-			else
-				windowYrange = dojo.draw[layout].windowYrange
-				windowXrange = dojo.draw[layout].windowXrange
-			end
-
-			-- Vertical layouts: decide scrolling up front; horizontal works it out while measuring glyphs.
-			if #dojo.data.lessons[ct].steps*dojo.ui.steps[layout].spacing[2] > windowYrange and layout == "vertical" then
-				startonstep = math.max(cts-2, 1)
-				if (drawtothisstep - startonstep)*dojo.ui.steps[layout].spacing[2] > windowYrange then
-					drawtothisstep = math.min(startonstep+math.floor(windowYrange/dojo.ui.steps[layout].spacing[2]),#dojo.data.lessons[ct].steps)
-				end
-			end
-
-			--This is the draw loop
-			for i = startonstep, drawtothisstep, 1 do
-				local tempoffset = {dojo.ui.steps[layout].spacing[1]*(i-startonstep),dojo.ui.steps[layout].spacing[2]*(i-startonstep)}
-				--sub = 'current'
-				if i < cts then
-					sub = 'completed'
-				elseif i == cts then
-					sub = 'current'
-				else
-					sub = 'upcoming'
-				end
-
-				local bgtargetscale = {1,1}
-				local bgcomponentposX = 0
-				local padding = 0
-				local totalglyphlength = 0
-				local bgtailwidth = 0 --only used for horizontal layouts
-				local bgheadwidth = 0 --only used for horizontal layouts
-
-
-				if layout == "vertical" then
-					-- Vertical: fixed-width bg with text over it and glyphs where specified; no incrementors.
-					local stepbg = dojo.ui[sub .. 'step'].vertical.bg
-					-- animReset first: it restores pos/scale/window and clears palfx.
-					animReset(stepbg.AnimData)
-					animSetPos(
-						stepbg.AnimData,
-						dojo.ui.steps.vertical.pos[1] + stepbg.offset[1] + tempoffset[1],
-						dojo.ui.steps.vertical.pos[2] + stepbg.offset[2] + tempoffset[2]
-					)
-					dojo.draw.vertical[sub .. 'textline'][i]:update({
-						x = dojo.ui.steps.vertical.pos[1]+dojo.ui[sub .. 'step'].vertical.text.offset[1]+dojo.ui.steps.vertical.spacing[1]*(i-startonstep),
-						y = dojo.ui.steps.vertical.pos[2]+dojo.ui[sub .. 'step'].vertical.text.offset[2]+dojo.ui.steps.vertical.spacing[2]*(i-startonstep),
-						text = dojo.data.lessons[ct].steps[i].text
-					})
-					animSetPalFX(stepbg.AnimData, {
-						time = 1,
-						add = stepbg.palfx.add,
-						mul = stepbg.palfx.mul,
-						sinadd = stepbg.palfx.sinadd,
-						invertall = stepbg.palfx.invertall,
-						color = stepbg.palfx.color
-					})
-					animSetScale(stepbg.AnimData, stepbg.scale[1], stepbg.scale[2])
-					animUpdate(stepbg.AnimData)
-					animDraw(stepbg.AnimData)
-					dojo.draw.vertical[sub .. 'textline'][i]:draw()
-				elseif layout == "horizontal" then
-					-- Horizontal: glyphs only, on a tiled body with optional head (incrementor), wrapping at the window width.
-					local bgsize = {0,0}
-					local hbg = dojo.ui[sub .. 'step'].horizontal.bg
-					-- Budget head and tail at their drawn scale, not raw sprite size.
-					if dojo.data.bgelemdata.horizontal[sub .. 'step_bgtailwidth'] ~= nil then bgtailwidth = math.floor(dojo.data.bgelemdata.horizontal[sub .. 'step_bgtailwidth'].Size[1] * hbg.tail.scale[1]) end
-					if dojo.data.bgelemdata.horizontal[sub .. 'step_bgheadwidth'] ~= nil then bgheadwidth = math.floor(dojo.data.bgelemdata.horizontal[sub .. 'step_bgheadwidth'].Size[1] * hbg.head.scale[1]) end
-					if dojo.data.bgelemdata.horizontal[sub .. 'step_bgsize'] ~= nil then bgsize = dojo.data.bgelemdata.horizontal[sub .. 'step_bgsize'].Size end
-
-					totalglyphlength = dojo.data.lessons[ct].steps[i].glyphline.horizontal.lengthOffset[#dojo.data.lessons[ct].steps[i].glyphline.horizontal.lengthOffset]
-					padding = dojo.ui.steps.horizontal.padding
-					spacing = dojo.ui.steps.horizontal.spacing[1]
-
-					local tempwidth = spacing + bgtailwidth + padding + totalglyphlength + padding + bgheadwidth + accwidth
-					-- Only wrap when the row already has something on it.
-					if accwidth > 0 and tempwidth - dojo.ui.steps.horizontal.spacing[1] > windowXrange then
-						accwidth = 0
-						addrow = addrow + 1
-					end
-
-					tempoffset[2] = dojo.ui.steps.horizontal.spacing[2]*(addrow)
-					-- Rows start at steps.pos; glyphs.offset is applied once, where glyphs draw.
-					local rowy = dojo.ui.steps.horizontal.pos[2] + tempoffset[2]
-
-					-- Calculate initial positions
-					if accwidth == 0 then
-						bgcomponentposX = dojo.ui.steps.horizontal.pos[1]
-					else
-						bgcomponentposX = accwidth + spacing -- + bgheadwidth 
-					end
-
-					-- Tail: head and tail draw at their declared scale; only the body stretches, on x.
-					local hpalfx = {
-						time = 1,
-						add = hbg.palfx.add,
-						mul = hbg.palfx.mul,
-						sinadd = hbg.palfx.sinadd,
-						invertall = hbg.palfx.invertall,
-						color = hbg.palfx.color
-					}
-					local glyphrow = dojo.data.lessons[ct].steps[i].glyphline.horizontal
-					animReset(hbg.tail.AnimData)
-					animSetPos(hbg.tail.AnimData,
-						bgcomponentposX + hbg.tail.offset[1],
-						rowy + hbg.tail.offset[2]
-					)
-					animSetScale(hbg.tail.AnimData, hbg.tail.scale[1], hbg.tail.scale[2])
-					animSetPalFX(hbg.tail.AnimData, hpalfx)
-					animUpdate(hbg.tail.AnimData)
-					if menu.itemname ~= 'commandlist' then
-						animDraw(hbg.tail.AnimData)
-					end
-
-					-- Body: stretch x to the glyph run, keep the declared y scale.
-					local bgstretch = hbg.scale[1]
-					if bgsize[1] > 0 then bgstretch = (padding + totalglyphlength + padding)/bgsize[1] end
-					bgtargetscale = {bgstretch, hbg.scale[2]}
-					bgcomponentposX = (bgcomponentposX + bgtailwidth)
-					-- Glyphs run left to right from the body's left padding.
-					for m = 1, #glyphrow.glyph, 1 do
-						local gpoffset = 0
-						if m > 1 then gpoffset = glyphrow.lengthOffset[m-1] end
-						glyphrow.pos[m][1] = bgcomponentposX + padding + gpoffset
-					end
-
-					animReset(hbg.AnimData)
-					animSetScale(hbg.AnimData, bgtargetscale[1], bgtargetscale[2])
-					animSetPos(hbg.AnimData,
-						bgcomponentposX + hbg.offset[1],
-						rowy + hbg.offset[2]
-					)
-					animSetPalFX(hbg.AnimData, hpalfx)
-					animUpdate(hbg.AnimData)
-					animDraw(hbg.AnimData)
-
-					-- Draw head
-					bgcomponentposX = bgcomponentposX + (totalglyphlength + 2*padding)
-					animReset(hbg.head.AnimData)
-					animSetPos(hbg.head.AnimData,
-						bgcomponentposX + hbg.head.offset[1] + glyphrow.alignOffset[1],
-						rowy + hbg.head.offset[2]
-					)
-					animSetScale(hbg.head.AnimData, hbg.head.scale[1], hbg.head.scale[2])
-					animSetPalFX(hbg.head.AnimData, hpalfx)
-					animUpdate(hbg.head.AnimData)
-					animDraw(hbg.head.AnimData)
-				end
-				local glyphline = dojo.data.lessons[ct].steps[i].glyphline[layout]
-				local glyphpalfx = dojo.ui[sub .. 'step'][layout].glyphs.palfx
-				for m = 1, #glyphline.glyph, 1 do
-					-- One anim per glyph per step category so palfx doesn't bleed; moved into Dojo space before placing.
-					local g = f_glyphAnim(sub, glyphline.glyph[m])
-					-- The movelist can carry tags that are not glyphs; those never got a position.
-					if g ~= nil and glyphline.pos[m] ~= nil then
-						animReset(g)
-						animSetLocalcoord(g, dojo.f_localcoord())
-						animSetLayerno(g, f_clampLayerno(dojo.ui.glyphs[layout].layerno))
-						animSetScale(g, glyphline.scale[m][1], glyphline.scale[m][2])
-						-- pos already includes glyphs.offset; add only the row offset.
-						animSetPos(g,
-							glyphline.pos[m][1],
-							glyphline.pos[m][2] + tempoffset[2]
-						)
-						animSetPalFX(g, {
-							time = 1,
-							add = glyphpalfx.add,
-							mul = glyphpalfx.mul,
-							sinadd = glyphpalfx.sinadd,
-							invertall = glyphpalfx.invertall,
-							color = glyphpalfx.color
-						})
-						animUpdate(g)
-						if menu.itemname ~= 'commandlist' then
-							animDraw(g)
-						end
-					end
-				end
-				accwidth = bgcomponentposX
-			end
-		elseif ct > #dojo.data.lessons then
-			-- All lessons have been completed, draw the all clear and freeze the timer
-			if not dojo.data.allclear and dojo.f_speedrunEnabled() and dojo.data.runValid then
-				dojo.f_recordSpeedrun(roundTime() - dojo.data.starttick)
-				dojo.data.runValid = false
-			end
-			if dojo.draw.allclear ~= 0 then
-				dojo.f_drawSuccess('allclear', ct-1)
-			end
-
-			dojo.data.allclear = true
-			dojo.draw.success = 0
-			dojo.draw.counter:update({text = dojo.ui.counter.allclear.text})
-			dojo.draw.counter:draw()
-
-			if dojo.data.displaytimers.totaltimer then
-				local totaltimertext = dojo.ui.totaltimer.text
-				local m, s, x = f_timeConvert(dojo.data.elapsedtime)
-				totaltimertext = totaltimertext:gsub('%%s', m .. ":" .. s .. ":" .. x)
-				dojo.draw.totaltimer:update({text = totaltimertext})
-				dojo.draw.totaltimer:draw()
-			else
-				--tutorial.draw.totaltimer:update({text = "Timer Disabled"})
-				--tutorial.draw.totaltimer:draw()
-			end
-			if dojo.data.displaytimers.lessontimer then
-				local currenttimertext = dojo.ui.currenttimer.text
-				local m, s, x = f_timeConvert(dojo.data.lessons[ct-1].elapsedtime)
-				currenttimertext = currenttimertext:gsub('%%s', m .. ":" .. s .. ":" .. x)
-				dojo.draw.currenttimer:update({text = currenttimertext})
-				dojo.draw.currenttimer:draw()
-			else
-				--tutorial.draw.currenttimer:update({text = "Timer Disabled"})
-				--tutorial.draw.currenttimer:draw()
-			end
-		end
-	end
-end
-
-
--- Spend the current state so a fresh attempt's first no-hit step needs a new entry.
-function dojo.f_spendState()
-	if dojo.data ~= nil then
-		dojo.data.nohitinstance = dojo.data.stateinstance
-	end
-end
-
-function dojo.f_checker(CheckIt)
-	local nctms
-	-- Sets dummy actions and validates attempts; the root counts state entries every frame (time falls on re-entry).
-	if CheckIt == 'root' then
-		local sn, st = stateNo(), time()
-		local newinstance = sn ~= dojo.data.laststateno or (dojo.data.laststatetime ~= nil and st < dojo.data.laststatetime)
-		if newinstance then
-			dojo.data.stateinstance = dojo.data.stateinstance + 1
-		end
-		dojo.data.laststateno = sn
-		dojo.data.laststatetime = st
-		dojo.f_trackEvents(newinstance)
-	end
-	if ct <= #dojo.data.lessons and dojo.draw.success == 0 and dojo.draw.fade == 0 and dojo.data.active then
-	
-			if dojo.data.lessons[ct].steps[cts].hitcount[ctms] == nil then
-			dojo.data.lessons[ct].steps[cts].hitcount[ctms] = -1
-		end
-	
-		local helpercheck = false
-		local projcheck = false
-		local maincharcheck = false
-		local statecheck = false
-		local animcheck = true
-
-		local attackerid = 0
-		local projid = -1
-		local source = 'player'
-		local attackerstate = 'nil'
-		local attackeranim = 'nil'
-
-		player(2)
-		if getHitVar('frame') then
-			attackerid = getHitVar('playerId')
-			projid = getHitVar('projid')
-		player(1)
-			if projid >= 0 then
-				source = 'proj'
-				-- Redirect to the owner first so numProjId asks the right character.
-				if playerId(attackerid) and numProjId(projid) > 0 then
-					attackeranim = projVar(projid, 0, 'anim')
-				end
-			else
-				if playerId(attackerid) then
-					attackerstate = stateNo()
-					attackeranim = anim()
-				end
-			end
-			-- Can uncomment this sec to debug helper/proj data
-			--print("ID: " .. attackerid)
-			--print("Source: " .. source)
-			--print("ProjID: " .. projid)
-			--print("State: " .. attackerstate)
-			--print("Anim: " .. attackeranim)
-		end
-		player(1)
-		local step = dojo.data.lessons[ct].steps[cts]
-		local newhit = comboCount() > dojo.data.comboCounter
-		-- One state entry satisfies one no-hit step, not one per frame.
-		local newstate = dojo.data.stateinstance ~= dojo.data.nohitinstance
-		local nohitok = step.hitcount[ctms] == 0 and newstate
-		local isprojstep = step.isproj[ctms] or step.projid[ctms] ~= nil
-		if CheckIt ~= nil and CheckIt ~= 'root' then
-			helperIndex(CheckIt)
-		end
-
-		for i = 0, numProj() - 1 do
-			local ptime, pid = projVar(-1, i, 'time'), projVar(-1, i, 'projid')
-			if ptime ~= nil and pid ~= nil and ptime <= 1 then
-				dojo.data.projsource[pid] = stateNo()
-			end
-		end
-
-		-- Check states and anims; iterate over 'or' operand if multiple states and/or anims are provided
-		local launchstate = projid >= 0 and dojo.data.projsource[projid] or nil
-		local desiredstates = dojo.data.lessons[ct].steps[cts].stateno[ctms]
-		if desiredstates == nil or #desiredstates == 0 then
-			statecheck = true
-		else
-			for k = 1, #desiredstates, 1 do
-				if stateNo() == desiredstates[k] or attackerstate == desiredstates[k] or launchstate == desiredstates[k] then
-					statecheck = true
-					break
-				end
-			end
-		end
-		if dojo.data.lessons[ct].steps[cts].animno[ctms] ~= nil then
-			animcheck = false
-			local desiredanims = dojo.data.lessons[ct].steps[cts].animno[ctms]
-			for k = 1, #desiredanims, 1 do
-				if anim() == desiredanims[k] or attackeranim == desiredanims[k] then
-					animcheck = true
-					break
-				end
-			end
-		end
-
-		-- The window counts down for every kind of step; running out with this step still to come is noted.
-		if dojo.data.validfortickcount > 0 and paused() == false and pauseTime() == 0 and CheckIt == 'root' then
-			dojo.data.validfortickcount = dojo.data.validfortickcount - 1
-			if dojo.data.validfortickcount == 0 then
-				dojo.data.windowExpired = true
-			end
-		end
-
-		if dojo.f_isEventStep(step, ctms) then
-			-- Event steps are judged on events, so the combo-drop resets below don't apply.
-			if CheckIt == 'root' then
-				dojo.f_checkEventStep(ct, cts, ctms, statecheck, animcheck)
-			end
-		else
-		if (step.ishelper[ctms] and statecheck) and animcheck then
-			-- Helper projectiles score on the root, so match them by projid.
-			helpercheck = ((moveHit() > 0 or projid >= 0) and newhit)
-				or step.isthrow[ctms] or nohitok
-			if dojo.data.lessons[ct].steps[cts].validforvar ~= nil and helpercheck then
-				for i = 1, #dojo.data.lessons[ct].steps[cts].validforvar, 1 do
-					if helpercheck then
-						helpercheck = var(dojo.data.lessons[ct].steps[cts].validforvar[i]) == dojo.data.lessons[ct].steps[cts].validforval[i]
-					end
-				end
-			end
-		end
-
-		if isprojstep then
-			local wantids = step.projid[ctms]
-			if step.hitcount[ctms] == 0 then
-				-- No-hit steps match on state alone; projid doesn't apply.
-				projcheck = statecheck and animcheck and newstate
-			elseif wantids == nil then
-				-- Legacy step with no projid: match stateno as before, but require a real hit.
-				projcheck = statecheck and animcheck and projid >= 0 and newhit
-			elseif CheckIt == 'root' and projid >= 0 and newhit then
-				-- Match ProjIDs once per frame in the root pass, or a step advances twice.
-				for k = 1, #wantids, 1 do
-					if projid == wantids[k] then
-						-- statecheck separates moves sharing a ProjID; free when no stateno is set.
-						projcheck = statecheck and animcheck
-						break
-					end
-				end
-			end
-			if dojo.data.lessons[ct].steps[cts].validforvar ~= nil and projcheck then
-				for i = 1, #dojo.data.lessons[ct].steps[cts].validforvar, 1 do
-					if projcheck then
-						projcheck = var(dojo.data.lessons[ct].steps[cts].validforvar[i]) == dojo.data.lessons[ct].steps[cts].validforval[i]
-					end
-				end
-			end
-		end
-
-		maincharcheck = (statecheck and not(isprojstep) and not(step.ishelper[ctms]) and animcheck and ((moveHit() > 0 and newhit) or step.isthrow[ctms] or nohitok))
-		if dojo.data.lessons[ct].steps[cts].validforvar ~= nil and maincharcheck then
-			for i = 1, #dojo.data.lessons[ct].steps[cts].validforvar, 1 do
-				if maincharcheck then
-					maincharcheck = var(dojo.data.lessons[ct].steps[cts].validforvar[i]) == dojo.data.lessons[ct].steps[cts].validforval[i]
-				end
-			end
-		end		
-
-		if (maincharcheck or projcheck or helpercheck) and not dojo.f_p2StateOk(step, ctms) then
-			maincharcheck, projcheck, helpercheck = false, false, false
-		end
-
-		if maincharcheck or projcheck or helpercheck then
-			if dojo.data.lessons[ct].steps[cts].hitcount[ctms] >= 1 then
-				if dojo.data.lessons[ct].steps[cts].stephitscount[ctms] == 0 then
-					dojo.data.lessons[ct].steps[cts].comboCountonstep[ctms] = comboCount()
-				end
-				if comboCount() - dojo.data.lessons[ct].steps[cts].stephitscount[ctms] == dojo.data.lessons[ct].steps[cts].comboCountonstep[ctms] then
-					dojo.data.lessons[ct].steps[cts].stephitscount[ctms] = dojo.data.lessons[ct].steps[cts].stephitscount[ctms] + 1
-				end
-			elseif dojo.data.lessons[ct].steps[cts].hitcount[ctms] == 0 then
-				dojo.data.lessons[ct].steps[cts].stephitscount[ctms] = 0
-				-- Spend the entry that satisfied this no-hit step.
-				dojo.data.nohitinstance = dojo.data.stateinstance
-			end
-
-			if dojo.data.lessons[ct].steps[cts].hitcount[ctms] == dojo.data.lessons[ct].steps[cts].stephitscount[ctms] then
-				nctms = ctms + 1
-				-- First, check that the microstep has passed
-				if nctms >= 1 and ((comboCount() > 0 and (dojo.data.lessons[ct].steps[cts].iscounterhit[ctms] and moveCountered() > 0) or not dojo.data.lessons[ct].steps[cts].iscounterhit[ctms]) or dojo.data.lessons[ct].steps[cts].hitcount[ctms] == 0) then
-					if nctms >= 1 and ((dojo.data.lessons[ct].steps[cts].hitcount[ctms] > 1 and comboCount() == dojo.data.lessons[ct].steps[cts].stephitscount[ctms] + dojo.data.lessons[ct].steps[cts].comboCountonstep[ctms] - 1) or dojo.data.lessons[ct].steps[cts].hitcount[ctms] == 1 or dojo.data.lessons[ct].steps[cts].hitcount[ctms] == 0) then
-						dojo.data.currentlessonmicrostep = nctms
-						if dojo.data.lessons[ct].steps[cts].validfortickcount[ctms] ~= nil then
-							dojo.data.validfortickcount = dojo.data.lessons[ct].steps[cts].validfortickcount[ctms]
-							dojo.data.windowExpired = false
-						else
-							dojo.data.validfortickcount = 0
-							dojo.data.windowExpired = false
-						end
-						dojo.data.comboCounter = comboCount()
-					elseif ((comboCount() == 0 and dojo.data.lessons[ct].steps[cts].hitcount[ctms] ~= 0) and dojo.data.validfortickcount == 0) or (dojo.data.validfortickcount > 0 and comboCount() > dojo.data.comboCounter) then
-						dojo.f_resetAttempt(ct, cts, ctms)
-					end
-				end
-				-- Next, if microstep is exceeded, go to next lesson step
-				if dojo.data.currentlessonmicrostep > dojo.data.lessons[ct].steps[cts].numofmicrosteps then
-					dojo.data.currentlessonmicrostep = 1
-					dojo.data.currentlessonstep = cts + 1
-					if dojo.data.lessons[ct].steps[cts].hitcount[ctms] ~= 0 and comboCount() == 0 and comboCount() == dojo.data.comboCounter then
-						dojo.data.comboCounter = dojo.data.comboCounter + 1
-					else
-						dojo.data.comboCounter = comboCount()
-					end	
-					if dojo.data.lessons[ct].steps[cts].validfortickcount[ctms] ~= nil then
-						dojo.data.validfortickcount = dojo.data.lessons[ct].steps[cts].validfortickcount[ctms]
-						dojo.data.windowExpired = false
-					else
-						dojo.data.validfortickcount = 0
-						dojo.data.windowExpired = false
-					end
-					if dojo.data.currentlessonstep > #dojo.data.lessons[ct].steps and dojo.f_countRep(ct) then
-						dojo.f_completeLesson(ct)
-					end
-				end
-			end
-		elseif ((comboCount() == 0 and dojo.data.lessons[ct].steps[cts].hitcount[ctms] ~= 0) and dojo.data.validfortickcount == 0) or (dojo.data.validfortickcount > 0 and comboCount() > dojo.data.comboCounter)
-			or (dojo.data.windowExpired and dojo.data.validfortickcount == 0 and comboCount() == 0) then
-			if dojo.data.windowExpired and not dojo.f_comboUnderway(step, ctms, cts) then
-				-- Expired window, no combo: f_resetAttempt wouldn't count it, so count it here.
-				dojo.f_noteFail(ct)
-				dojo.f_resetAttempt(ct, cts, ctms)
-			elseif (cts == 1 and ctms == 1) or dojo.data.validfortickcount > 0 or dojo.f_comboUnderway(step, ctms, cts) then
-				dojo.f_resetAttempt(ct, cts, ctms)
-			else
-				-- Hit step after non-hit steps: no combo to lose, so wait for the hit.
-				dojo.data.comboCounter = 0
-			end
-		end
-		end -- event step / hit step
-	end
-	--If the lesson was completed successfully, draw the success banner
-	if dojo.draw.success > 0 then
-		-- The Lesson the banner is for, not whichever one ct has moved on to.
-		dojo.f_drawSuccess('success', dojo.data.successlesson or ct)
-	elseif dojo.data.wasPaused then
-		-- Hold the fade and reposition where they are while the pause menu is open.
-	elseif dojo.draw.fade > 0 and (dojo.ui.resetonsuccess == true or dojo.draw.fadetriggered) and CheckIt == 'root' then
-		if dojo.draw.fade < dojo.draw.fadein + dojo.draw.fadeout then
-			dojo.f_fade()
-		else
-			player(2)
-			if stateNo() == 0 or dojo.draw.fadetriggered then
-							mapSet('_iksys_dojoButtonJamDelay',dojo.draw.fade)
-				dojo.f_fade()
-			end
-			player(1)
-		end
-	elseif f_checkKeyCombo(dojo.ui.reset.buttonpress) and dojo.draw.fade == 0 and dojo.ui.reset.enabled and dojo.data.currentlesson <= #dojo.data.lessons then
-		-- A reset restarts the attempt clock but not the run timer.
-		dojo.f_armTimers(dojo.data.currentlesson)
-		dojo.draw.fadein = dojo.ui.fadein.time
-		dojo.draw.fadeout = dojo.ui.fadeout.time
-		dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
-		dojo.draw.fadetriggered = true
-	-- Only the fade test matters; clearing fadetriggered on a helper pass would cut a reset fade short.
-	elseif dojo.draw.fade == 0 then
-		dojo.draw.fadetriggered = false
-	end
-		player(1)
-end
-
--- Last step passed and reps done: record the clear, show the banner, move on.
-function dojo.f_completeLesson(ct)
-	dojo.f_stopScript(2)
-	-- A take that clears the lesson ends here; one not yet recording holds nothing.
-	if dojo.f_recording() and dojo.rec.phase == 'recording' then
-		dojo.f_finishRecording(false)
-	end
-	-- Record the clear here, once; f_drawSuccess runs after ct has moved on.
-	dojo.f_recordClear(ct, roundTime() - dojo.data.lessons[ct].starttick)
-	dojo.selectDirty = true
-	-- Remember which lesson earned the banner; ct moves on next frame.
-	dojo.data.successlesson = ct
-	-- If lesson step was last, go to next lesson and display success banner
-	if dojo.data.autoadvance then
-		dojo.data.currentlesson = ct + 1
-	end
-	dojo.f_spendState()
-	dojo.data.currentlessonstep = 1
-	dojo.data.comboCounter = 0
-	if ct < #dojo.data.lessons or (not dojo.data.autoadvance and ct == #dojo.data.lessons) then
-		if (dojo.ui.success.front.displaytime == -1) and (dojo.ui.success.bg.displaytime == -1) then
-			dojo.draw.success = math.max(animGetLength(dojo.ui.success.front.AnimData), animGetLength(dojo.ui.success.bg.AnimData), dojo.ui.success.text.displaytime)
-		else
-			dojo.draw.success = math.max(dojo.ui.success.front.displaytime, dojo.ui.success.bg.displaytime, dojo.ui.success.text.displaytime)
-		end
-		if dojo.ui.resetonsuccess == true then
-			dojo.draw.fadein = dojo.ui.fadein.time
-			dojo.draw.fadeout = dojo.ui.fadeout.time
-			dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
-		end
-	end
-	-- With no banner, release the dummy-setup latch here; the last lesson is the All Clear's.
-	if dojo.draw.success == 0 and dojo.data.currentlesson <= #dojo.data.lessons then
-		dojo.data.lessons[ct].active = false
-		dojo.data.active = false
-	end
-end
-
-function dojo.f_drawSuccess(successstring, index)
-	-- This function is responsible for drawing the Success or All Clear banners after a lesson is completed successfully.
-	player(2)
-	mapSet('_iksys_dojoDummyMode', 0)
-	mapSet('_iksys_dojoGuardMode', 0)
-	mapSet('_iksys_dojoButtonJam', 0)
-	mapSet('_iksys_dojoDistance', 0)
-	mapSet('_iksys_dojoDirection', 0)
-	player(1)
-	if not dojo.data.lessons[index].complete or (successstring == "allclear" and not dojo.data.allclear) then
-		-- Play sound only once
-		sndPlay(dojoSnd, dojo.ui[successstring].snd[1], dojo.ui[successstring].snd[2])
-	end
-	-- The banner text is centred on its element's pos rather than its own offset.
-	local banner = dojo.ui[successstring]
-	dojo.draw[successstring .. '_text']:update({
-		text = banner.text.text,
-		x = banner.pos[1],
-		y = banner.pos[2],
-	})
-	animUpdate(banner.bg.AnimData)
-	animDraw(banner.bg.AnimData)
-	dojo.draw[successstring .. '_text']:draw()
-	animUpdate(banner.front.AnimData)
-	animDraw(banner.front.AnimData)
-	dojo.draw[successstring] = dojo.draw[successstring] - 1
-	dojo.data.lessons[index].complete = true
-	-- Release the frame only once the banner ends, or the next lesson's dummy settings get wiped.
-	if dojo.draw[successstring] <= 0 then
-		dojo.data.lessons[index].active = false
-		dojo.data.active = false
-	end
-	if not dojo.data.autoadvance then
-		dojo.data.lessons[index].starttick = roundTime()
-	end
-	if index ~= #dojo.data.lessons then
-		dojo.data.lessons[index+1].starttick = roundTime()
-	end
-end
-
-function dojo.f_fade()
-	local stagelocalcoordX = stageVar("stageinfo.localcoord.x")
-	local stageboundleft = stageVar("bound.screenleft")
-	local stageboundright = stageVar("bound.screenright")
-	local dummyposx = stageVar("playerinfo.p2startx") / (stagelocalcoordX/320)
-	local dummyposy = stageVar("playerinfo.p2starty") / (stagelocalcoordX/320)
-	local playerposx = stageVar("playerinfo.p1startx") / (stagelocalcoordX/320)
-	local playerposy = stageVar("playerinfo.p1starty") / (stagelocalcoordX/320)
-	local leftbound = stageVar("camera.boundleft")
-	local rightbound = stageVar("camera.boundright")
-	local cameraPosX = 0
-	local posx = 0
-	local oppx = 0
-
-	if dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[1] == nil then
-	dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[1] = 0
-	end
-	if dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[2] == nil then
-	dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[2] = 0
-	end
-	if dojo.data.lessons[dojo.data.currentlesson].playerposoffset[1] == nil then
-	dojo.data.lessons[dojo.data.currentlesson].playerposoffset[1] = 0
-	end
-	if dojo.data.lessons[dojo.data.currentlesson].playerposoffset[2] == nil then
-	dojo.data.lessons[dojo.data.currentlesson].playerposoffset[2] = 0
-	end
-	
-	if dojo.data.lessons[dojo.data.currentlesson].dummypos == 'left-corner' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'left-corner' then
-		cameraPosX = leftbound / (stagelocalcoordX/320)
-		posx = - (stagelocalcoordX/2 - stageboundleft) / (stagelocalcoordX/320)
-		if dojo.data.lessons[dojo.data.currentlesson].dummypos == 'close' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'close' then
-			oppx = posx + 10
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'far' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'far' then
-			oppx = posx + 260
-		else --medium or nil
-			oppx = posx + 130
-		end
-		if dojo.data.lessons[dojo.data.currentlesson].dummypos == 'left-corner' then
-			dummyposx = posx
-			playerposx = oppx
-		else
-			playerposx = posx
-			dummyposx = oppx
-		end
-	elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'right-corner' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'right-corner' then
-		cameraPosX = rightbound / (stagelocalcoordX/320)
-		posx = (stagelocalcoordX/2 - stageboundright) / (stagelocalcoordX/320)
-		if dojo.data.lessons[dojo.data.currentlesson].dummypos == 'close' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'close' then
-			oppx = posx - 10
-		elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'far' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'far' then
-			oppx = posx - 260
-		else --medium or nil
-			oppx = posx - 130
-		end
-		if dojo.data.lessons[dojo.data.currentlesson].dummypos == 'right-corner' then
-			dummyposx = posx
-			playerposx = oppx
-		else
-			playerposx = posx
-			dummyposx = oppx
-		end
-	elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'close' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'close' then
-		dummyposx = 5
-		playerposx = -5
-	elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'medium' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'medium' then
-		dummyposx = 65
-		playerposx = -65
-	elseif dojo.data.lessons[dojo.data.currentlesson].dummypos == 'far' or dojo.data.lessons[dojo.data.currentlesson].playerpos == 'far' then
-		dummyposx = 130
-		playerposx = -130
-	end
-
-	dummyposx = dummyposx + dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[1]
-	dummyposy = dummyposy + dojo.data.lessons[dojo.data.currentlesson].dummyposoffset[2]
-	playerposx = playerposx + dojo.data.lessons[dojo.data.currentlesson].playerposoffset[1]
-	playerposy = playerposy + dojo.data.lessons[dojo.data.currentlesson].playerposoffset[2]
-	
-	mapSet('_iksys_dojoCameraPosX', cameraPosX)
-	mapSet('_iksys_dojoDummyPosX', dummyposx)
-	mapSet('_iksys_dojoDummyPosY', dummyposy)
-	mapSet('_iksys_dojoPlayerPosX', playerposx)
-	mapSet('_iksys_dojoPlayerPosY', playerposy)
-	
-	-- This function is responsible for fadein/fadeout if resetonsuccess is set to true.
-	if dojo.draw.fadeout > 0 then
-		if not fadeActive() then
-			dojo.draw.fadeoutData = fadeNew({
-			time = dojo.draw.fadeout,
-			color = {dojo.ui.fadeout.col[1],
-			dojo.ui.fadeout.col[2],
-			dojo.ui.fadeout.col[3]},
-			anim = dojo.ui.fadeout.anim
-			})
-		fadeOutInit(dojo.draw.fadeoutData)
-		end
-		dojo.draw.fadeout = dojo.draw.fadeout - 1
-
-	elseif dojo.draw.fadein > 0 then
-		if not fadeActive() then
-			mapSet('_iksys_dojoReposition', 1)
-			dojo.draw.fadeinData = fadeNew({
-			time = dojo.draw.fadein,
-			color = {dojo.ui.fadein.col[1],
-			dojo.ui.fadein.col[2],
-			dojo.ui.fadein.col[3]},
-			anim = dojo.ui.fadein.anim
-			})
-		fadeInInit(dojo.draw.fadeinData)
-	end
-		dojo.draw.fadein = dojo.draw.fadein - 1
-	end
-
-	dojo.draw.fade = dojo.draw.fade - 1
-	if dojo.draw.fade == 0 then
-			mapSet('_iksys_dojoCameraReset', 1)
-end
-end
-
-function dojo.f_selectScreen()
--- Gray out select-screen portraits with no lessons on this track; redone when the track changes.
-	local want = dojo.f_inMode() and dojo.track or 'normal'
-	if want == dojo.selectScreenPalMod then
-		return
-	end
-	dojo.selectScreenPalMod = want
-	local tm = dojo.ui
-	local dark = {
-		time = -1,
-		add = tm.selscreenpalfx.add,
-		mul = tm.selscreenpalfx.mul,
-		sinadd = tm.selscreenpalfx.sinadd,
-		invertall = tm.selscreenpalfx.invertall,
-		color = tm.selscreenpalfx.color,
-	}
-	local normal = {time = -1, add = {0,0,0}, mul = {256,256,256}, sinadd = {0,0,0}, invertall = 0, color = 256}
-	for row = 1, motif.select_info.rows do
-		for col = 1, motif.select_info.columns do
-			local cellIndex = (row - 1) * motif.select_info.columns + col
-			local t = start.t_grid[row][col]
-			if t.skip ~= 1 then
-				local charData = start.f_selGrid(cellIndex)
-				-- The random cell is left as the screenpack draws it.
-				if charData and charData.char_ref ~= nil and charData.hidden == 0 and charData.char ~= 'randomselect' then
-					-- Only cells whose state changes are touched, so a cell never grayed keeps its own palfx.
-					local grayed = want ~= 'normal' and not dojo.f_hasLessons(charData)
-					if grayed ~= (charData.dojoGrayed == true) then
-						charData.dojoGrayed = grayed
-						animSetPalFX(charData.cell_data, grayed and dark or normal)
-						animUpdate(charData.cell_data)
-					end
-				end
-			end
-		end
-	end
-end
-
---;===========================================================
---; Lesson select view
---;===========================================================
--- The profile in force's own pause menu section: [Trials Pause Menu] or [Tutorial Pause Menu].
-function dojo.f_pauseSection(p)
-	p = p or dojo.profile
-	if motif.pause_menu == nil then
-		return nil
-	end
-	return motif.pause_menu[p.pauseSection]
-end
-
-local function f_pauseMenuValues()
-	local sec = dojo.f_pauseSection()
-	if sec ~= nil and type(sec.menu) == 'table' then
-		return sec.menu.valuename or {}
-	end
-	return {}
-end
-
-local t_catDefault = {all = 'All', other = 'Other'}
-
--- Filter display name, overridable via menu.valuename.tutorialchapter_<id>. Chapter ids never
--- collide with all / other: f_chapterId suffixes those.
-function dojo.f_catName(cat)
-	if cat == nil or cat == '' then
-		cat = 'other'
-	end
-	local pmv = f_pauseMenuValues()
-	return pmv['tutorialchapter_' .. cat] or t_catDefault[cat] or dojo.chapterNames[cat] or cat
-end
-
-function dojo.f_speedrunEnabled()
-	return menu.tutorialspeedrun == 1 and not dojo.f_demoOnly()
-end
-
--- Filter by chapter if any lesson names one, else nothing.
-function dojo.f_filterMode(arr)
-	if arr == nil then
-		return 'none'
-	end
-	for i = 1, #arr, 1 do
-		if arr[i].chapter ~= nil and arr[i].chapter ~= '' then
-			return 'chapter'
-		end
-	end
-	return 'none'
-end
-
--- The filter a lesson falls under in the given mode.
-function dojo.f_lessonCat(lesson, mode)
-	local c = ''
-	if mode == 'chapter' then
-		c = lesson.chapter or ''
-	end
-	if c == '' then
-		return 'other'
-	end
-	return c
-end
-
-function dojo.f_filterOrder(arr)
-	local t = {'all'}
-	arr = arr or (dojo.data ~= nil and dojo.data.lessons or nil)
-	local mode = dojo.f_filterMode(arr)
-	if mode == 'none' then
-		return t
-	end
-	-- In the order chapters first come up: system lessons are listed first, so their chapters lead.
-	local has, other = {}, false
-	for i = 1, #arr, 1 do
-		local c = dojo.f_lessonCat(arr[i], mode)
-		if c == 'other' then
-			other = true
-		elseif not has[c] then
-			has[c] = true
-			t[#t + 1] = c
-		end
-	end
-	if other then
-		t[#t + 1] = 'other'
-	end
-	return t
-end
-
-local function f_inFilter(arr, i, filter, mode)
-	if filter == 'all' then
-		return true
-	end
-	return dojo.f_lessonCat(arr[i], mode or dojo.f_filterMode(arr)) == filter
-end
-
--- Gated file: a lesson is locked until the previous lesson from the same file is cleared.
-function dojo.f_isLocked(index, arr, ref)
-	arr = arr or (dojo.data ~= nil and dojo.data.lessons or nil)
-	-- Demonstrations-only never locks: every lesson is open to be watched in any order.
-	if arr == nil or arr[index] == nil or not arr[index].gated or dojo.f_demoOnly() then
-		return false
-	end
-	for i = index - 1, 1, -1 do
-		if arr[i].file == arr[index].file then
-			local rec = dojo.f_lessonRecord(i, arr, ref)
-			return rec == nil or not rec.cleared
-		end
-	end
-	return false
-end
-
--- %s is the cleared tally (3/5), %p the percentage cleared.
-function dojo.f_headerValue(fmt, entry)
-	return (fmt:gsub('%%s', entry.value or ''):gsub('%%p', tostring(entry.percent or 0)))
-end
-
-function dojo.f_buildSelectItems(arr, ref, withTail)
-	local items = {}
-	arr = arr or (dojo.data ~= nil and dojo.data.lessons or nil)
-	if arr == nil then
-		return items
-	end
-	if withTail == nil then
-		withTail = true
-	end
-	local order = dojo.f_filterOrder(arr)
-	local filter = dojo.selectFilter or 'all'
-	local known = false
-	for _, v in ipairs(order) do
-		if v == filter then
-			known = true
-			break
-		end
-	end
-	if not known then
-		filter = 'all'
-		dojo.selectFilter = filter
-	end
-	local mode = dojo.f_filterMode(arr)
-	local tier = {}
-	local entries = {}
-	for _, f in ipairs(order) do
-		local n, done = 0, 0
-		for i = 1, #arr, 1 do
-			if f_inFilter(arr, i, f, mode) then
-				n = n + 1
-				local rec = dojo.f_lessonRecord(i, arr, ref)
-				if rec ~= nil and rec.cleared then
-					done = done + 1
-				end
-				if f == filter then
-					tier[#tier + 1] = i
-				end
-			end
-		end
-		entries[#entries + 1] = {cat = f, label = dojo.f_catName(f), value = done .. '/' .. n,
-			percent = n > 0 and math.floor(done * 100 / n) or 0}
-	end
-
-	local label = dojo.f_catName(filter)
-	if #order > 1 and dojo.ui.menu.headerdisplay ~= 'sidebyside' then
-		-- Laid out side by side the other filters are visible, so the arrows earn nothing.
-		label = '< ' .. label .. ' >'
-	end
-	dojo.selectHeader = {label = label, cat = filter, entries = entries}
-	for _, e in ipairs(entries) do
-		if e.cat == filter then
-			dojo.selectHeader.value = e.value
-			dojo.selectHeader.percent = e.percent
-		end
-	end
-	for _, i in ipairs(tier) do
-		items[#items + 1] = {
-			itemname = 'tutorialentry',
-			paramname = 'tutorialentry',
-			displayname = arr[i].name,
-			selected = dojo.data ~= nil and i == dojo.data.currentlesson,
-			lesson = i,
-			locked = dojo.f_isLocked(i, arr, ref),
-		}
-	end
-	if withTail and dojo.listTail ~= nil then
-		for _, item in ipairs(dojo.listTail) do
-			items[#items + 1] = item
-		end
-	end
-	if #items == 0 then
-		items[1] = {itemname = 'back', paramname = 'back', displayname = 'Back', vardisplay = '', selected = false}
-	end
-	return items
-end
-
--- Cursor starts on the first uncleared lesson.
-function dojo.f_firstUncleared(items, arr, ref)
-	local first = nil
-	for i, v in ipairs(items) do
-		if v.lesson ~= nil then
-			if first == nil then
-				first = i
-			end
-			local rec = dojo.f_lessonRecord(v.lesson, arr, ref)
-			if (rec == nil or not rec.cleared) and not v.locked then
-				return i
-			end
-		end
-	end
-	return first or 1
-end
-
--- Rebuilt whenever progress changes, so a clear shows up on the row immediately.
-function dojo.f_refreshSelect()
-	if dojo.data == nil or not dojo.data.initialized then
-		return
-	end
-	local items = dojo.f_buildSelectItems()
-	for _, node in ipairs(dojo.f_selectNodes()) do
-		node.items = items
-		if node.item > #items then
-			node.item = #items
-		end
-	end
-	dojo.selectDirty = false
-end
-
--- The two views onto the same list: the Pause menu's Lesson List and the match-load screen.
-function dojo.f_selectNodes()
-	local t = {}
-	if type(dojo.listNode) == 'table' then t[#t + 1] = dojo.listNode end
-	if type(dojo.select) == 'table' then t[#t + 1] = dojo.select end
-	return t
-end
-
--- Cursor on the current lesson's row, with the window scrolled to centre it; left alone when the
--- active filter hides that lesson.
-function dojo.f_focusCurrentLesson(node)
-	if dojo.data == nil or type(node.items) ~= 'table' then
-		return
-	end
-	if dojo.selectDirty then
-		dojo.f_refreshSelect()
-	end
-	for i, item in ipairs(node.items) do
-		if item.lesson ~= nil and item.lesson == dojo.data.currentlesson then
-			node.item = i
-			local visible = math.max(1, math.min(dojo.ui.menu.visibleitems or 1, #node.items))
-			-- f_scrollTo clamps this to the list when it draws.
-			node.first = math.max(1, i - math.floor((visible - 1) / 2))
-			return
-		end
-	end
-end
-
--- The Lesson List refocuses on the current lesson each time it opens, so any frame it is not the
--- pause menu page on show counts as closed. Checked from the match loop (unpaused) and from every
--- other pause menu page (backing out to the root menu and in again).
-function dojo.f_listClosedCheck()
-	local node = dojo.listNode
-	if node ~= nil and (type(menu) ~= 'table' or menu.currentMenu == nil or menu.currentMenu[1] ~= node.loop) then
-		node.shown = false
-	end
-end
-
--- After a filter change, both cursors go to the first uncleared lesson in the filter.
-function dojo.f_resetSelectCursors()
-	for _, node in ipairs(dojo.f_selectNodes()) do
-		if type(node.items) == 'table' then
-			node.item = dojo.f_firstUncleared(node.items)
-			node.first = 1
-		end
-	end
-end
-
--- Step through filters; returns whether anything moved, for the sound.
-function dojo.f_cycleFilterFor(node, dir)
-	local order = dojo.f_filterOrder(node.list)
-	if #order < 2 then
-		return false
-	end
-	local idx = 1
-	for i, v in ipairs(order) do
-		if v == (dojo.selectFilter or 'all') then
-			idx = i
-			break
-		end
-	end
-	dojo.selectFilter = order[(idx - 1 + dir) % #order + 1]
-	node.items = dojo.f_buildSelectItems(node.list, node.ref, false)
-	node.item = dojo.f_firstUncleared(node.items, node.list, node.ref)
-	node.first = 1
-	return true
-end
-
-function dojo.f_cycleFilter(dir)
-	local order = dojo.f_filterOrder()
-	if #order < 2 then
-		return false
-	end
-	local idx = 1
-	for i, v in ipairs(order) do
-		if v == (dojo.selectFilter or 'all') then
-			idx = i
-			break
-		end
-	end
-	dojo.selectFilter = order[(idx - 1 + dir) % #order + 1]
-	dojo.f_refreshSelect()
-	dojo.f_resetSelectCursors()
-	return true
-end
-
--- Freeze both players while the view is up; a countdown in dojo.zss releases it if not refreshed.
-function dojo.f_menuHold(on)
-	local v = 0
-	if on then
-		v = 10
-	end
-	player(2)
-	mapSet('_iksys_dojoMenuOpen', v)
-	player(1)
-	mapSet('_iksys_dojoMenuOpen', v)
-end
-
--- When the lesson list shows: select (before the fight), start (over the frozen match), or off.
-function dojo.f_listDisplay()
-	local v = tostring(dojo.ui.listdisplay or 'start'):lower()
-	if v == 'select' or v == 'off' then
-		return v
-	end
-	return 'start'
-end
-
--- Whether any lesson is gated on P1's vars, which can't be read before the match; uses the unthinned list.
-function dojo.f_hasVarGatedLessons(arr)
-	if arr == nil then
-		if type(start.p) ~= 'table' or type(start.p[1]) ~= 'table'
-			or type(start.p[1].t_selected) ~= 'table' or start.p[1].t_selected[1] == nil then
-			return false
-		end
-		local ok, charData = pcall(start.f_getCharData, start.p[1].t_selected[1].ref)
-		if not ok or type(charData) ~= 'table' then
-			return false
-		end
-		arr = dojo.f_lessonsFor(charData)
-	end
-	if type(arr) ~= 'table' then
-		return false
-	end
-	for i = 1, #arr, 1 do
-		-- The same test f_buildMatch thins by, so the two cannot disagree about what counts as gated.
-		if type(arr[i].showforvar) == 'table' and arr[i].showforvar[1] ~= nil then
-			return true
-		end
-	end
-	return false
-end
-
-function dojo.f_openSelect()
-	if dojo.select == nil or dojo.data == nil or #dojo.data.lessons == 0 then
-		return
-	end
-	dojo.f_refreshSelect()
-	dojo.select.item = dojo.f_firstUncleared(dojo.select.items)
-	dojo.select.first = 1
-	dojo.select.openDelay = 10
-	local it = dojo.select.items[dojo.select.item]
-	if it ~= nil and it.lesson ~= nil then
-		dojo.data.currentlesson = it.lesson
-	end
-	dojo.select.open = true
-	dojo.f_menuHold(true)
-	local sec = dojo.f_selectSection()
-	if sec ~= nil then
-		sndPlay(motif.Snd, sec.enter.snd[1], sec.enter.snd[2])
-	end
-end
-
-function dojo.f_armTimers(index, wholeRun)
-	if dojo.data == nil then
-		return
-	end
-	local now = roundTime()
-	if wholeRun then
-		dojo.data.starttick = now
-		dojo.data.elapsedtime = 0
-	end
-	if dojo.data.lessons[index] ~= nil then
-		dojo.data.lessons[index].starttick = now
-	end
-end
-
-function dojo.f_closeSelect()
-	if dojo.select ~= nil then
-		dojo.select.open = false
-	end
-	dojo.f_menuHold(false)
-	-- Time spent choosing belongs to nobody's run.
-	if dojo.data ~= nil then
-		dojo.f_armTimers(dojo.data.currentlesson, true)
-	end
-end
-
-function dojo.f_selectSection()
-	if motif.pause_menu == nil then
-		return nil
-	end
-	return dojo.f_pauseSection() or motif.pause_menu.pause_menu
-end
-
---;===========================================================
---; Lesson select menu - drawing
---;===========================================================
-local function f_catState(base, cat, active, key)
-	if active then
-		local c = base[cat]
-		if type(c) == 'table' and type(c.active) == 'table' and type(c.active[key]) == 'table' then
-			return c.active[key], cat .. '.active'
-		end
-		if type(base.active) == 'table' and type(base.active[key]) == 'table' then
-			return base.active[key], 'active'
-		end
-	end
-	local c = base[cat]
-	if type(c) == 'table' and type(c[key]) == 'table' then
-		return c[key], cat
-	end
-	return f_node(base, key), ''
-end
-
-local function f_cat(base, cat, ...)
-	local node = base[cat]
-	for i = 1, select('#', ...) do
-		if type(node) ~= 'table' then
-			node = nil
-			break
-		end
-		node = node[select(i, ...)]
-	end
-	if type(node) == 'table' then
-		return node, cat
-	end
-	return f_node(base, ...), ''
-end
-
--- Anims are built at the origin by t_elems and placed here, the same way the step backgrounds are.
-local function f_menuAnim(node, x, y)
-	if type(node) ~= 'table' or node.AnimData == nil then
-		return
-	end
-	animSetPos(node.AnimData, x + node.offset[1], y + node.offset[2])
-	animUpdate(node.AnimData)
-	animDraw(node.AnimData)
-end
-
--- Filled rect from an overlay node, window relative to x,y; localcoord first, empty windows skipped.
-local function f_menuRect(node, x, y)
+-- Fill an overlay node's window from x, y with its col and alpha, when visible.
+local function f_drawRect(node, x, y)
 	if type(node) ~= 'table' or not f_bool(node.visible, false) then
 		return
 	end
@@ -3309,10 +528,8 @@ local function f_menuRect(node, x, y)
 	if type(w) ~= 'table' or w[1] == w[3] or w[2] == w[4] then
 		return
 	end
-	if node.RectData == nil then
-		node.RectData = rectNew()
-	end
-	rectSetLocalcoord(node.RectData, dojo.f_localcoord())
+	node.RectData = node.RectData or rectNew()
+	rectSetLocalcoord(node.RectData, dojo.vislcx, dojo.mtlcy)
 	rectSetColor(node.RectData, node.col[1], node.col[2], node.col[3])
 	rectSetAlpha(node.RectData, node.alpha[1], node.alpha[2])
 	rectSetLayerno(node.RectData, f_clampLayerno(node.layerno))
@@ -3320,919 +537,7 @@ local function f_menuRect(node, x, y)
 	rectDraw(node.RectData)
 end
 
--- Whether the author named art; if not, the element's .text label draws instead.
-local function f_hasArt(node)
-	if type(node) ~= 'table' then
-		return false
-	end
-	if type(node.anim) == 'number' and node.anim >= 0 then
-		return true
-	end
-	if type(node.spr) == 'string' then
-		return node.spr ~= ''
-	end
-	if type(node.spr) == 'table' then
-		return #node.spr > 0
-	end
-	return false
-end
-
--- Text objects per used style, made on first sight rather than pre-allocated.
-local function f_rowText(style, cat, row, node)
-	local d = dojo.menuDraw
-	local key = style .. '.' .. cat
-	if d.rows[key] == nil then
-		d.rows[key] = {}
-	end
-	if d.rows[key][row] == nil then
-		d.rows[key][row] = f_newText(node)
-	end
-	return d.rows[key][row]
-end
-
-local function f_menuText(obj, node, x, y, str)
-	obj:update({x = x + node.offset[1], y = y + node.offset[2], text = str})
-	obj:draw()
-end
-
--- Draw as art if named, otherwise as the .text label.
-local function f_menuMark(node, obj, x, y)
-	if f_hasArt(node) then
-		f_menuAnim(node, x, y)
-	elseif node.text ~= '' then
-		f_menuText(obj, node, x, y, node.text)
-	end
-end
-
--- Keeps the cursor inside the window, and the window inside the list.
-local function f_scrollTo(node, visible, total)
-	if node.first == nil then
-		node.first = 1
-	end
-	if node.item < node.first then
-		node.first = node.item
-	elseif node.item > node.first + visible - 1 then
-		node.first = node.item - visible + 1
-	end
-	local maxFirst = math.max(1, total - visible + 1)
-	if node.first > maxFirst then
-		node.first = maxFirst
-	end
-	if node.first < 1 then
-		node.first = 1
-	end
-end
-
-function dojo.f_selectDraw(node)
-	-- Shown both before the fight, on the motif's aspect, and over a live match, on the stage's.
-	dojo.f_syncAspect()
-	local m = dojo.ui.menu
-	local d = dojo.menuDraw
-	local t = node.items
-	local visible = math.min(m.visibleitems, #t)
-	f_scrollTo(node, visible, #t)
-	-- Dim whatever is behind the menu. Its window is already in screen space, so it draws at 0,0.
-	f_menuRect(m.overlay, 0, 0)
-	f_menuAnim(m.bg, m.pos[1], m.pos[2])
-	if m.title.text ~= '' then
-		f_menuText(d.title, m.title, m.pos[1], m.pos[2], m.title.text)
-	end
-	-- The filter banner is pinned above the list: it does not scroll with the rows.
-	local h = dojo.selectHeader
-	if h ~= nil then
-		local hx, hy = m.pos[1] + m.header.offset[1], m.pos[2] + m.header.offset[2]
-		if m.headerdisplay == 'sidebyside' then
-			-- Every filter on one line, the one on show wearing the active elements.
-			for k, e in ipairs(h.entries) do
-				local ex = hx + m.header.spacing[1] * (k - 1)
-				local ey = hy + m.header.spacing[2] * (k - 1)
-				local on = e.cat == h.cat
-				f_menuAnim((f_catState(m.header, e.cat, on, 'bg')), ex, ey)
-				local txt, tk = f_catState(m.header, e.cat, on, 'text')
-				f_menuText(f_rowText('header', tk .. e.cat, k, txt), txt, ex, ey, e.label)
-				local val, vk = f_catState(m.header, e.cat, on, 'value')
-				if val.text ~= '' then
-					f_menuText(f_rowText('headervalue', vk .. e.cat, k, val), val, ex, ey,
-						dojo.f_headerValue(val.text, e))
-				end
-			end
-		else
-			local cat = h.cat or 'all'
-			f_menuAnim((f_catState(m.header, cat, true, 'bg')), hx, hy)
-			local txt, tk = f_catState(m.header, cat, true, 'text')
-			f_menuText(f_rowText('header', tk, 1, txt), txt, hx, hy, h.label)
-			local val, vk = f_catState(m.header, cat, true, 'value')
-			if val.text ~= '' then
-				f_menuText(f_rowText('headervalue', vk, 1, val), val, hx, hy, dojo.f_headerValue(val.text, h))
-			end
-		end
-	end
-	for row = 0, visible - 1, 1 do
-		local i = node.first + row
-		local item = t[i]
-		if item == nil then
-			break
-		end
-		local x = m.pos[1] + m.spacing[1] * row
-		local y = m.pos[2] + m.spacing[2] * row
-		local active = i == node.item
-		local cat = 'other'
-		if item.lesson ~= nil then
-			local arr = node.list or (dojo.data ~= nil and dojo.data.lessons or nil)
-			if arr ~= nil and arr[item.lesson] ~= nil then
-				cat = dojo.f_lessonCat(arr[item.lesson], dojo.f_filterMode(arr))
-			end
-		end
-		if active then
-			-- Under the row background, so a screenpack that draws art there still covers it.
-			f_menuRect(f_cat(m.item, cat, 'active', 'overlay'), x, y)
-			f_menuAnim(f_cat(m.item, cat, 'active', 'bg'), x, y)
-			f_menuAnim(m.cursor, x, y)
-		else
-			f_menuAnim(f_cat(m.item, cat, 'bg'), x, y)
-		end
-		local style, cfg, ck = 'name', nil, nil
-		if item.locked then
-			style = 'namelocked'
-			cfg, ck = f_cat(m.item, cat, 'locked', 'text')
-		elseif item.selected then
-			style = 'nameselected'
-			cfg, ck = f_cat(m.item, cat, 'selected', 'text')
-		elseif active then
-			style = 'nameactive'
-			cfg, ck = f_cat(m.item, cat, 'active', 'text')
-		else
-			cfg, ck = f_cat(m.item, cat, 'text')
-		end
-		f_menuText(f_rowText(style, ck, row + 1, cfg), cfg, x, y, item.displayname)
-		if item.lesson ~= nil then
-			local rec = dojo.f_lessonRecord(item.lesson, node.list, node.ref)
-			local cleared = rec ~= nil and rec.cleared
-			local st = cleared and m.status.cleared or m.status.uncleared
-			local obj2 = cleared and d.cleared[row + 1] or d.uncleared[row + 1]
-			if item.locked then
-				st, obj2 = m.status.locked, d.locked[row + 1]
-			end
-			f_menuMark(st, obj2, x + m.status.offset[1], y + m.status.offset[2])
-			if cleared and rec.besttime ~= nil and m.besttime.text ~= '' then
-				local mm, ss, xx = f_timeConvert(rec.besttime)
-				f_menuText(d.besttime[row + 1], m.besttime, x, y,
-					m.besttime.text:gsub('%%s', mm .. ':' .. ss .. ':' .. xx))
-			end
-		end
-	end
-	if node.first > 1 then
-		f_menuMark(m.arrow.up, d.arrowup, m.pos[1], m.pos[2])
-	end
-	if node.first + visible - 1 < #t then
-		f_menuMark(m.arrow.down, d.arrowdown, m.pos[1], m.pos[2])
-	end
-	f_menuAnim(m.front, m.pos[1], m.pos[2])
-end
-
---;===========================================================
---; Lesson select menu - input
---;===========================================================
-local function f_matchHeld(keys)
-	local best = 0
-	if type(keys) ~= 'table' then
-		keys = {keys}
-	end
-	for _, k in ipairs(keys) do
-		local ok, held = pcall(inputTime, k)
-		if ok and type(held) == 'number' and held > best then
-			best = held
-		end
-	end
-	return best
-end
-
-local function f_matchPressed(node, name, keys, autorepeat)
-	if node.inputHeld == nil then
-		node.inputHeld = {}
-	end
-	local held = f_matchHeld(keys)
-	local was = node.inputHeld[name] or 0
-	node.inputHeld[name] = held
-	if held > 0 and was <= 0 then
-		return true
-	end
-	if autorepeat and held > 20 and (held - 20) % 6 == 0 then
-		return true
-	end
-	return false
-end
-
-local function f_selectInput(node, standalone, sec)
-	local dir, filter, done, cancel = 0, 0, false, false
-	if standalone then
-		player(1)
-		if f_matchPressed(node, 'next', sec.menu.next.key, true) then
-			dir = 1
-		elseif f_matchPressed(node, 'previous', sec.menu.previous.key, true) then
-			dir = -1
-		end
-		if f_matchPressed(node, 'add', sec.menu.add.key, true) then
-			filter = 1
-		elseif f_matchPressed(node, 'subtract', sec.menu.subtract.key, true) then
-			filter = -1
-		end
-		done = f_matchPressed(node, 'done', sec.menu.done.key, false)
-	else
-		if getInput(-1, sec.menu.next.key) then
-			dir = 1
-		elseif getInput(-1, sec.menu.previous.key) then
-			dir = -1
-		end
-		if getInput(-1, sec.menu.add.key) then
-			filter = 1
-		elseif getInput(-1, sec.menu.subtract.key) then
-			filter = -1
-		end
-		done = getInput(-1, sec.menu.done.key)
-		cancel = esc() or getInput(-1, sec.menu.cancel.key)
-	end
-	return dir, filter, done, cancel
-end
-
-local function f_moveCursor(node, dir)
-	local n = #node.items
-	if n < 2 then
-		return false
-	end
-	local i = node.item + dir
-	if i > n then
-		i = 1
-	elseif i < 1 then
-		i = n
-	end
-	node.item = i
-	return true
-end
-
--- standalone: driven from the mode's own loop at match load, with no pause menu around it.
-function dojo.f_selectLoop(node, standalone)
-	local sec = dojo.f_selectSection()
-	if sec == nil or dojo.data == nil or dojo.menuDraw == nil or node.items == nil then
-		return
-	end
-	if not standalone then
-		hook.run("menu.menu.loop")
-	end
-	if standalone then
-		dojo.f_menuHold(true)
-	end
-	if dojo.selectDirty then
-		dojo.f_refreshSelect()
-	end
-	local t = node.items
-	if #t == 0 then
-		return
-	end
-	node.item = math.max(1, math.min(node.item, #t))
-	for _, item in ipairs(t) do
-		if item.lesson ~= nil then
-			item.selected = item.lesson == dojo.data.currentlesson
-		end
-	end
-	dojo.f_selectDraw(node)
-	-- Sample input every frame so a held button doesn't read as a fresh press.
-	local dir, filter, done, cancel = f_selectInput(node, standalone, sec)
-	-- Draw during fades, but don't act on input until they finish.
-	if fadeActive() then
-		return
-	end
-	if not standalone and (not main.pauseMenuActive or menu.pauseExitDelay >= 0) then
-		return
-	end
-	if standalone and node.openDelay ~= nil and node.openDelay > 0 then
-		node.openDelay = node.openDelay - 1
-		return
-	end
-	-- Left and right change which chapter the list is showing, wherever the cursor happens to be.
-	if filter ~= 0 and dojo.f_cycleFilter(filter) then
-		sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
-		return
-	end
-	if dir ~= 0 and f_moveCursor(node, dir) then
-		sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
-	end
-	-- Cancel only applies in the pause menu; match-load exits by picking or Back.
-	if cancel then
-		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-		menu.currentMenu[1] = menu.currentMenu[2]
-		return
-	end
-	local it = t[node.item]
-	if it == nil or not done then
-		return
-	end
-	if it.locked then
-		-- Not open yet: the lesson before it in its file has to be cleared first.
-		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-	elseif it.lesson ~= nil then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		dojo.f_gotoLesson(it.lesson, false, standalone)
-	elseif standalone then
-		-- the section's own tail items, Back among them: nothing to go back to out here, so close.
-		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-		dojo.f_closeSelect()
-	else
-		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-		menu.currentMenu[1] = menu.currentMenu[2]
-	end
-end
-
---;===========================================================
---; Lesson select menu - before the fight
---;===========================================================
--- Snapshot the select picks so they can be restored after f_selectReset.
-local function f_snapshotSelect()
-	local snap = {}
-	for side = 1, 2 do
-		local p = start.p[side]
-		snap[side] = {
-			t_selected = p.t_selected,
-			t_selTemp = p.t_selTemp,
-			t_selCmd = p.t_selCmd,
-			numChars = p.numChars,
-			teamEnd = p.teamEnd,
-			selEnd = p.selEnd,
-		}
-	end
-	return snap
-end
-
--- Cancelling the pre-fight list goes back one step (stage select, else P2's pick), not to P1's pick.
-function dojo.f_restoreSelect()
-	local snap = dojo.backToSelectSnap
-	dojo.backToSelectSnap = nil
-	if snap == nil or not dojo.f_inMode() then
-		return
-	end
-	local stageStep = main.stageMenu
-	-- Without stage select, step back to P2's pick only if P2 was picked rather than forced.
-	local p2Step = not stageStep and main.selectMenu[2] and main.forceChar[2] == nil and #snap[2].t_selected > 0
-	if not stageStep and not p2Step then
-		return
-	end
-	for side = 1, 2 do
-		local p, s = start.p[side], snap[side]
-		p.numChars = s.numChars
-		p.teamEnd = s.teamEnd
-		if side == 2 and p2Step then
-			p.selEnd = false
-			p.t_selected = {}
-			p.t_selTemp = {}
-			p.t_selCmd = {}
-			for _, v in ipairs(s.t_selCmd) do
-				table.insert(p.t_selCmd, {cmd = v.cmd, player = v.player, selectState = 0})
-			end
-		else
-			p.selEnd = s.selEnd
-			p.t_selected = s.t_selected
-			p.t_selTemp = s.t_selTemp
-			p.t_selCmd = s.t_selCmd
-		end
-	end
-end
-
--- Out-of-match lesson list; returns the picked name or nil, and true when it was empty.
-function dojo.f_lessonListLoop(lessons, ref, sec)
-	dojo.selectFilter = 'all'
-	local node = {list = lessons, ref = ref, item = 1, first = 1}
-	node.items = dojo.f_buildSelectItems(node.list, node.ref, false)
-	if #node.items == 0 then
-		return nil, true
-	end
-	node.item = dojo.f_firstUncleared(node.items, node.list, node.ref)
-	-- Whatever the cursor rests on is the answer; cancel means no answer.
-	local picked = node.items[node.item].displayname
-	sndPlay(motif.Snd, sec.enter.snd[1], sec.enter.snd[2])
-	resetKey()
-	esc(false)
-	while true do
-		local done = getInput(-1, sec.menu.done.key)
-		local cancel = esc() or getInput(-1, sec.menu.cancel.key)
-		local dir, filter = 0, 0
-		if getInput(-1, sec.menu.next.key) then
-			dir = 1
-		elseif getInput(-1, sec.menu.previous.key) then
-			dir = -1
-		end
-		if getInput(-1, sec.menu.add.key) then
-			filter = 1
-		elseif getInput(-1, sec.menu.subtract.key) then
-			filter = -1
-		end
-		if filter ~= 0 and dojo.f_cycleFilterFor(node, filter) then
-			sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
-		elseif dir ~= 0 and f_moveCursor(node, dir) then
-			sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
-		end
-		local it = node.items[node.item]
-		if cancel then
-			esc(false)
-			sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-			picked = nil
-			break
-		elseif done and it ~= nil and it.locked then
-			sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
-		elseif done then
-			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-			if it ~= nil and it.lesson ~= nil then
-				picked = it.displayname
-			end
-			break
-		end
-		if it ~= nil and it.lesson ~= nil then
-			picked = it.displayname
-		end
-		clearColor(motif.selectbgdef.bgclearcolor[1], motif.selectbgdef.bgclearcolor[2], motif.selectbgdef.bgclearcolor[3])
-		bgDraw(motif.selectbgdef.BGDef, 0)
-		dojo.f_selectDraw(node)
-		bgDraw(motif.selectbgdef.BGDef, 1)
-		main.f_preloadTick(2)
-		refresh()
-	end
-	resetKey()
-	return picked
-end
-
-function dojo.f_preFightMenu()
-	-- The Game Tutorial picked its lesson before the match was set up (gametutorial.lua).
-	if not dojo.f_inMode() or dojo.track == 'game' or dojo.f_listDisplay() ~= 'select' then
-		return
-	end
-	if type(start.p) ~= 'table' or type(start.p[1]) ~= 'table'
-		or type(start.p[1].t_selected) ~= 'table' or start.p[1].t_selected[1] == nil then
-		return
-	end
-	local ref = start.p[1].t_selected[1].ref
-	local ok, charData = pcall(start.f_getCharData, ref)
-	if not ok or type(charData) ~= 'table' then
-		return
-	end
-	local lessons = dojo.f_lessonsFor(charData)
-	if #lessons == 0 then
-		return
-	end
-	-- Var-gated lessons can't be listed before the match; the match-load list asks instead.
-	if dojo.f_hasVarGatedLessons(lessons) then
-		return
-	end
-	local sec = dojo.f_selectSection()
-	if sec == nil then
-		return
-	end
-	local snap = f_snapshotSelect()
-	dojo.backToSelect = false
-	local picked, empty = dojo.f_lessonListLoop(lessons, ref, sec)
-	if empty then
-		return
-	end
-	dojo.pendingLesson = picked
-	if picked == nil then
-		-- Back one step to the select screen; f_selectVersus calls the fight off.
-		dojo.backToSelect = true
-		dojo.backToSelectSnap = snap
-	end
-end
-
---;===========================================================
---; Game Tutorial
---;===========================================================
--- Game Tutorial loop: lesson list, match, repeat; P1 from playerchar/TutorialPlayerChar/pick, P2 from dummychar/TutorialDummy/pick/mirror.
-function dojo.f_gameTutorialRun()
-	local selectShown = main.selectMenu[1] or main.selectMenu[2]
-	-- launchFight overwrites t_selected, so what the select screen settled on is kept here.
-	dojo.pickedRef = start.p[1].t_selected[1] ~= nil and start.p[1].t_selected[1].ref or nil
-	dojo.p2PickedRef = nil
-	if main.selectMenu[2] and main.forceChar[2] == nil and start.p[2].t_selected[1] ~= nil then
-		dojo.p2PickedRef = start.p[2].t_selected[1].ref
-	end
-	dojo.relaunchLesson = nil
-	local sec = dojo.f_selectSection()
-	local lessons = dojo.f_lessonsFor(nil)
-	if #lessons == 0 or sec == nil then
-		print('Dojo: the Game Tutorial has no game-wide lessons to offer; see SystemTutorial in config.ini.')
-		setMatchNo(-1)
-		return
-	end
-	while true do
-		local name = dojo.relaunchLesson
-		dojo.relaunchLesson = nil
-		if name == nil then
-			bgReset(motif.selectbgdef.BGDef)
-			playBgm({source = "motif.select", interrupt = true})
-			-- Fresh copies each time round, so the list shows what the last match cleared.
-			lessons = dojo.f_lessonsFor(nil)
-			name = dojo.f_lessonListLoop(lessons, dojo.pickedRef, sec)
-			if name == nil then
-				-- Back out: to the select screen when there was one, to the main menu otherwise.
-				if not selectShown then
-					setMatchNo(-1)
-				end
-				return
-			end
-		end
-		local lesson = nil
-		for _, l in ipairs(lessons) do
-			if l.name == name then
-				lesson = l
-				break
-			end
-		end
-		local p1 = dojo.f_playerFor(lesson)
-		if p1 == nil then
-			print('Dojo: no character to play "' .. tostring(name) .. '" with; set TutorialPlayerChar in config.ini.')
-			setMatchNo(-1)
-			return
-		end
-		local p2 = dojo.f_dummyFor(lesson)
-		dojo.gameP1, dojo.gameP2 = p1, p2
-		-- nil leaves the stage to TutorialStage / the stage select / the engine, as before.
-		dojo.gameStage = dojo.f_stageFor(lesson)
-		dojo.pendingLesson = name
-		-- launchFight replaces P1's selection when given p1char, but adds p2char to P2's.
-		start.p[2].t_selected = {}
-		start.p[2].t_selTemp = {}
-		launchFight{
-			p1char = {start.f_getCharData(p1).char},
-			p2char = {start.f_getCharData(p2).char},
-		}
-		if dojo.relaunchLesson == nil then
-			-- Leave on exit or when a select screen exists; otherwise Character Change returns to the list.
-			if matchNo() == -1 or selectShown then
-				return
-			end
-		end
-	end
-end
-
---;===========================================================
---; Speedrun
---;===========================================================
--- Decides which conditional root items show: no list in speedrun, demo/record/instructions only where they apply.
-local function f_rootItemShown(name, on)
-	if name == 'tutorialrecord' or name == 'tutorialrecorddummy' then
-		return dojo.recordEnabled and not dojo.f_demoOnly()
-	elseif name == 'tutorialdemo' and dojo.f_demoOnly() then
-		return false
-	elseif name == 'tutoriallist' then
-		return not on
-	elseif name == 'tutorialdemo' or name == 'tutorialinstructions' then
-		local d = dojo.data
-		if d == nil or type(d.lessons) ~= 'table' or #d.lessons == 0 then
-			return false
-		end
-		local l = d.lessons[math.min(d.currentlesson or 1, #d.lessons)]
-		if name == 'tutorialdemo' then
-			return not on and l ~= nil and l.demoscript ~= ''
-		end
-		return l ~= nil and type(l.pages) == 'table' and #l.pages > 0
-	end
-	return true
-end
-
-function dojo.f_applySpeedrun()
-	if dojo.rootNode == nil or dojo.rootItems == nil then
-		return
-	end
-	local on = dojo.f_speedrunEnabled()
-	local items = {}
-	for _, item in ipairs(dojo.rootItems) do
-		if f_rootItemShown(item.itemname, on) then
-			items[#items + 1] = item
-		end
-	end
-	-- Rows changed, so reset the cursor to the top.
-	if #items ~= #(dojo.rootNode.items or {}) then
-		dojo.rootNode.item = 1
-		dojo.rootNode.cursorPosY = 1
-		dojo.rootNode.moveTxt = 0
-	end
-	dojo.rootNode.items = items
-	if dojo.rootNode.item > #items then
-		dojo.rootNode.item = #items
-		dojo.rootNode.cursorPosY = 1
-		dojo.rootNode.moveTxt = 0
-	end
-	if on then
-		menu.tutorialadvancement = 1
-		if dojo.data ~= nil then
-			dojo.data.autoadvance = true
-		end
-		for _, v in ipairs(menu.t_vardisplayPointers) do
-			if v.itemname == 'tutorialadvancement' then
-				v.vardisplay = menu.f_vardisplay('tutorialadvancement')
-			end
-		end
-	end
-end
-
--- Leaving for character select ends the speedrun.
-function dojo.f_resetSpeedrun()
-	menu.tutorialspeedrun = 2
-	dojo.f_applySpeedrun()
-	for _, v in ipairs(menu.t_vardisplayPointers) do
-		if v.itemname == 'tutorialspeedrun' then
-			v.vardisplay = menu.f_vardisplay('tutorialspeedrun')
-		end
-	end
-end
-
--- Starts a fresh run: back to the first Lesson with the total timer armed and the run counted.
-function dojo.f_startSpeedrun()
-	if dojo.data == nil or #dojo.data.lessons == 0 then
-		return
-	end
-	dojo.f_gotoLesson(1, true, true)
-	dojo.data.runValid = true
-end
-
--- Game Tutorial: end the match when the lesson needs a different P1, dummy or stage, after pause and banner finish.
-function dojo.f_relaunchForPlayer()
-	if dojo.track ~= 'game' then
-		return false
-	end
-	if dojo.relaunchLesson ~= nil then
-		return true
-	end
-	if paused() or (dojo.draw ~= nil and (dojo.draw.success or 0) > 0) then
-		return false
-	end
-	local l = dojo.data.lessons[dojo.data.currentlesson]
-	if l == nil or (dojo.f_playerFor(l) == dojo.gameP1 and dojo.f_dummyFor(l) == dojo.gameP2 and dojo.f_stageFor(l) == dojo.gameStage) then
-		return false
-	end
-	dojo.relaunchLesson = l.name
-	dojo.f_endDemo(false)
-	dojo.f_stopScript(1)
-	dojo.f_stopScript(2)
-	endMatch()
-	start.characterchange = true
-	return true
-end
-
-function dojo.f_matchLoop()
-	-- Lay the canvas out for the current aspect; no-op once settled.
-	dojo.f_syncAspect()
-	dojo.f_shieldTick()
-	dojo.f_listClosedCheck()
-
-	if roundStart() then
-		dojo.f_cancelRecording()
-		dojo.f_endDemo(false)
-		dojo.f_stopScript(1)
-		dojo.f_stopScript(2)
-		dojo.data = nil
-		-- Empty the lesson list back to the items and loop the section declared.
-		if dojo.listNode ~= nil and dojo.listTail ~= nil then
-			dojo.listNode.items = dojo.listTail
-			dojo.listNode.item = 1
-			dojo.listNode.cursorPosY = 1
-			dojo.listNode.moveTxt = 0
-			dojo.listNode.loop = dojo.listLoop
-		end
-		if dojo.rootNode ~= nil and dojo.rootItems ~= nil then
-			dojo.rootNode.items = dojo.rootItems
-			dojo.rootNode.item = 1
-			dojo.rootNode.cursorPosY = 1
-			dojo.rootNode.moveTxt = 0
-		end
-		dojo.select = nil
-		dojo.pages = nil
-		dojo.selectDirty = false
-		dojo.p1selref = nil
-		dojo.charPortraitSff = nil
-		dojo.ui.textbox.portrait.anim = nil
-		-- Check if there's a lesson file - if so, parse it
-		if dojo.f_hasLessons(start.f_getCharData(start.p[1].t_selected[1].ref)) then
-			dojo.f_initData()
-			lessonsExist = true
- 		else
-			lessonsExist = false
-		end
-	end
-
-	if dojo.p1selref == nil then
-		if start.p[1].t_selected[1].ref ~= nil then
-			dojo.p1selref = start.p[1].t_selected[1].ref
-		end
-	end
-					
-	if lessonsExist and roundState() == 2 and not dojo.data.initialized then
-		-- Initialize the lessons based on parsed file and char state at roundState() == 2
-		dojo.f_buildMatch()
-		menu.f_dojoReset()
-		-- Restore the pre-fight pick by name, since f_buildMatch may have dropped lessons.
-		local pickLost = false
-		if dojo.pendingLesson ~= nil then
-			pickLost = true
-			for i = 1, #dojo.data.lessons, 1 do
-				if dojo.data.lessons[i].name == dojo.pendingLesson then
-					dojo.data.currentlesson = i
-					pickLost = false
-					break
-				end
-			end
-			dojo.pendingLesson = nil
-		end
-		-- Arm both clocks before anything reads them.
-		dojo.f_armTimers(dojo.data.currentlesson, true)
-		-- Speedrun or list off goes straight in; otherwise ask, unless already asked before the fight.
-		local mode = dojo.f_listDisplay()
-		if dojo.f_speedrunEnabled() then
-			dojo.f_startSpeedrun()
-		elseif dojo.track == 'game' then
-			if pickLost then
-				dojo.f_openSelect()
-			end
-		elseif mode == 'start' or (mode == 'select' and (dojo.f_hasVarGatedLessons() or pickLost)) then
-			dojo.f_openSelect()
-		end
-	elseif lessonsExist and roundState() == 2 and dojo.data.initialized
-		and dojo.select ~= nil and dojo.select.open then
-		-- The select view owns the frame unless paused.
-		if not paused() then
-			dojo.f_selectLoop(dojo.select, true)
-		end
-	elseif lessonsExist and roundState() == 2 and dojo.data.initialized and dojo.f_pagesOpen() then
-		-- Instruction pages own the frame until read, like the select view, unless the pause menu is up.
-		if not paused() then
-			dojo.f_pagesLoop()
-		end
-	elseif lessonsExist and roundState() == 2 and dojo.data.initialized then
-		-- Game Tutorial: end the match here when the lesson needs another P1.
-		if dojo.f_relaunchForPlayer() then
-			return
-		end
-		-- If the lessons are initialized, draw elements and check for success!
-		if dojo.f_demoActive() and not paused() then
-			dojo.f_demoTick()
-		end
-		dojo.f_drawer()
-		-- The lesson's pages just opened: they own the frame, as on every frame they're up.
-		if dojo.f_pagesOpen() then
-			return
-		end
-		dojo.f_demoOnlyGuard()
-		player(1)
-		dojo.f_checker('root')
-		if numHelper() > 0 and dojo.draw.success == 0 then
-			for i = 1, numHelper(), 1 do
-				dojo.f_checker(i)
-			end
-		end
-		player(1)
-		if not paused() then
-			dojo.f_scriptTick()
-		end
-		dojo.f_recordTick()
-	elseif roundState() == 2 then
-		-- No lessons present!
-		player(2)
-		setAILevel(0)
-		mapSet('_iksys_dojoSetLife', lifeMax())
-		player(1)
-		mapSet('_iksys_dojoDummyControl', 0)
-		mapSet('_iksys_dojoSetLife', lifeMax())
-		if dojo.nodatacounter == nil then
-			dojo.nodatacounter = f_newText(dojo.ui.counter)
-		end
-		dojo.nodatacounter:update({x = dojo.ui.counter.pos[1], y = dojo.ui.counter.pos[2], text = f_node(dojo.ui.counter, 'nodata').text})
-		dojo.nodatacounter:draw()
-	end
-end
-
---;===========================================================
---; Teaching features: instruction pages, repetitions, hints, event steps
---;===========================================================
--- Defaults for the teaching blocks, so older defs still get a plain working look.
-local function f_uiTeach()
-	local tm = dojo.ui
-	local cx, cy = dojo.mtlcx / 2, dojo.mtlcy / 2
-	local function textNode(n, txt)
-		if type(n.offset) ~= 'table' then n.offset = {0, 0} end
-		if type(n.font) ~= 'table' then n.font = {-1} end
-		if type(n.scale) ~= 'table' then n.scale = {1, 1} end
-		if n.text == nil then n.text = txt or '' end
-		return n
-	end
-	local function artNode(n)
-		if type(n.offset) ~= 'table' then n.offset = {0, 0} end
-		return n
-	end
-
-	local ins = f_node(tm, 'instructions')
-	if type(ins.pos) ~= 'table' then ins.pos = {cx, cy} end
-	local o = f_node(ins, 'overlay')
-	if o.visible == nil then o.visible = true end
-	if type(o.window) ~= 'table' then o.window = {-cx, -cy, cx, cy} end
-	if type(o.col) ~= 'table' then o.col = {0, 0, 0} end
-	if type(o.alpha) ~= 'table' then o.alpha = {0, 160} end
-	o.layerno = tonumber(o.layerno) or 2
-	artNode(f_node(ins, 'bg'))
-	artNode(f_node(ins, 'front'))
-	textNode(f_node(ins, 'title'), '%s')
-	local body = textNode(f_node(ins, 'text'))
-	if type(body.window) ~= 'table' then body.window = {-cx * 0.6, -cy * 0.4, cx * 0.6, cy * 0.4} end
-	body.drawspeed = tonumber(body.drawspeed) or 0
-	local pageNode = textNode(f_node(ins, 'page'), '%s/%t')
-	if type(pageNode.snd) ~= 'table' then pageNode.snd = {-1, 0} end
-	textNode(f_node(ins, 'prompt'))
-	if type(ins.snd) ~= 'table' then ins.snd = {-1, 0} end
-	-- Only the portrait's placement is settled here; it's built per page.
-	local por = artNode(f_node(ins, 'portrait'))
-	por.source = tostring(por.source or 'system'):lower():gsub('"', '')
-	if por.source ~= 'system' and por.source ~= 'char' then
-		print('Dojo: instructions.portrait.source must be "system" or "char"; using "system".')
-		por.source = 'system'
-	end
-	if type(por.scale) ~= 'table' then por.scale = {1, 1} end
-	if type(por.window) ~= 'table' then por.window = {0, 0, 0, 0} end
-	por.facing = tonumber(por.facing) or 1
-	if por.layerno == nil then por.layerno = 2 end
-
-	local hint = f_node(tm, 'hint')
-	if type(hint.pos) ~= 'table' then hint.pos = {cx, dojo.mtlcy - 40} end
-	artNode(f_node(hint, 'bg'))
-	textNode(f_node(hint, 'text'), '%s')
-	local hw = f_node(hint, 'text')
-	if type(hw.window) ~= 'table' then hw.window = {0, 0, 0, 0} end
-
-	local demo = f_node(tm, 'demo')
-	if type(demo.pos) ~= 'table' then demo.pos = {cx, 80} end
-	artNode(f_node(demo, 'bg'))
-	textNode(f_node(demo, 'text'), 'DEMO')
-	local dprompt = f_node(tm, 'demoprompt')
-	if type(dprompt.pos) ~= 'table' then dprompt.pos = {cx, dojo.mtlcy - 80} end
-	textNode(f_node(dprompt, 'text'), 'Pause and pick Watch Demo to see it done')
-	local doprompt = f_node(tm, 'demoonlyprompt')
-	if type(doprompt.pos) ~= 'table' then doprompt.pos = {cx, dojo.mtlcy - 80} end
-	local dot = textNode(f_node(doprompt, 'text'), 'Confirm: next lesson    Back: instructions')
-	if dot.last == nil then dot.last = 'Confirm: lesson list    Back: instructions' end
-	local rep = f_node(tm, 'repcounter')
-	-- No offset option: pos alone places it, so a stray repcounter.text.offset is ignored.
-	textNode(f_node(rep, 'text'), '%s/%t').offset = {0, 0}
-
-	for _, n in ipairs({ins.bg, ins.front, hint.bg, demo.bg}) do
-		if n.layerno == nil then n.layerno = 2 end
-		n.AnimData = f_loadAnimData(n, 0, 0)
-	end
-	for _, n in ipairs({ins.title, ins.text, ins.page, ins.prompt}) do
-		if n.layerno == nil then n.layerno = 2 end
-	end
-
-	dojo.teach = {
-		title = f_newText(ins.title),
-		body = f_newText(ins.text),
-		page = f_newText(ins.page),
-		prompt = f_newText(ins.prompt),
-		hint = f_newText(hint.text),
-		rep = f_newText(rep.text),
-		demo = f_newText(demo.text),
-		demoprompt = f_newText(dprompt.text),
-		demoonlyprompt = f_newText(doprompt.text),
-	}
-end
-
-local function f_playSnd(snd)
-	if type(snd) == 'table' and tonumber(snd[1]) ~= nil and snd[1] >= 0 then
-		sndPlay(dojoSnd, snd[1], snd[2] or 0)
-	end
-end
-
-local function f_drawArt(node, x, y)
-	if type(node) == 'table' and node.AnimData ~= nil then
-		animSetLocalcoord(node.AnimData, dojo.f_localcoord())
-		animSetPos(node.AnimData, x + node.offset[1], y + node.offset[2])
-		animUpdate(node.AnimData)
-		animDraw(node.AnimData)
-	end
-end
-
-local function f_drawText(obj, node, x, y, str)
-	if str == nil or str == '' then
-		return
-	end
-	obj:update({x = x + node.offset[1], y = y + node.offset[2], text = str})
-	obj:draw()
-end
-
--- Body text wraps inside its window, which is authored relative to the block's pos.
-local function f_wrapText(obj, node, x, y)
-	local w = node.window
-	if w[1] == w[3] then
-		return
-	end
-	obj.window = {x + w[1], y + w[2], x + w[3], y + w[4]}
-	textImgSetWindow(obj.ti, obj.window[1], obj.window[2], obj.window[3] - obj.window[1], obj.window[4] - obj.window[2])
-	textImgSetTextWrap(obj.ti, true)
-end
-
--- Per-character sprite and anim cache for char-sourced portraits; false marks an unreadable one.
+-- A character's sprites and actions from its def's [Files], cached; nil if unreadable.
 local t_charArt = {}
 local function f_charArt(ref)
 	if ref == nil then
@@ -4274,75 +579,3034 @@ local function f_charArt(ref)
 				end
 				t_charArt[ref] = {sff = charSff, anims = anims}
 			else
-				print('Dojo: could not read the sprites of ' .. tostring(def) .. ' for an instruction page portrait.')
+				print('Dojo: could not read the sprites of ' .. tostring(def) .. ' for a portrait.')
 			end
 		end
 	end
 	return t_charArt[ref] or nil
 end
 
--- Page portrait: the page's spr/anim replace the def's; source is system (Dojo art) or char (P1's).
-local function f_pagePortrait(pg)
+local t_glyphAnims = {}
+local glyphSffOk = nil
+local function f_glyphAnim(sub, key)
+	local g = motif.glyphs[key]
+	if g == nil then
+		return nil
+	end
+	if type(g.Spr) ~= 'table' or tonumber(g.Spr[1]) == nil or tonumber(g.Spr[1]) < 0 then
+		return g.AnimData
+	end
+	if glyphSffOk == nil then
+		-- Only use private glyph anims once the motif's glyph sff is confirmed usable.
+		local ok, info = pcall(function()
+			return animGetSpriteInfo(animNew(motif.GlyphsSff, g.Spr[1] .. ', ' .. g.Spr[2] .. ', 0, 0, -1'), g.Spr[1], g.Spr[2])
+		end)
+		glyphSffOk = ok and info ~= nil
+		if not glyphSffOk then
+			print('Dojo: motif glyph sprites are unreadable; step palfx will not apply to glyphs.')
+		end
+	end
+	if not glyphSffOk then
+		return g.AnimData
+	end
+	local id = sub .. '|' .. key
+	if t_glyphAnims[id] == nil then
+		t_glyphAnims[id] = animNew(motif.GlyphsSff, g.Spr[1] .. ', ' .. g.Spr[2] .. ', 0, 0, -1')
+	end
+	return t_glyphAnims[id]
+end
+
+--;===========================================================
+--; UI Building and Aspect Ratio Handling
+--;===========================================================
+-- Old dojo.def spellings mapped to the neutral names; existing neutral keys win.
+dojo.t_uiAliases = {
+	{'tutoriallocalcoord', 'localcoord'},
+	{'trialslocalcoord', 'localcoord'},
+	{'tutoriallistdisplay', 'listdisplay'},
+	{'trialslistdisplay', 'listdisplay'},
+	{'lessontitle', 'title'},
+	{'trialtitle', 'title'},
+	{'lessonsteps', 'steps'},
+	{'trialsteps', 'steps'},
+	{'lessoncounter', 'counter'},
+	{'trialcounter', 'counter'},
+	{'totallessontimer', 'totaltimer'},
+	{'totaltrialtimer', 'totaltimer'},
+	{'currentlessontimer', 'currenttimer'},
+	{'currenttrialtimer', 'currenttimer'},
+	{'lessonreset', 'reset'},
+	{'trialreset', 'reset'},
+	{'tutorialmenu', 'menu'},
+	{'trialsmenu', 'menu'},
+	{'counter', 'notutorialdata', 'nodata'},
+	{'counter', 'notrialsdata', 'nodata'},
+}
+
+-- Lay one section over another: blocks merge key by key, lists and values replace.
+local function f_overlayUI(base, over)
+	for k, v in pairs(over) do
+		if type(v) == 'table' and v[1] == nil and type(base[k]) == 'table' and base[k][1] == nil then
+			f_overlayUI(base[k], v)
+		else
+			base[k] = v
+		end
+	end
+	return base
+end
+
+-- Resolve per-mode keys (x.trials / x.tutorial) for profile id, else the plain __value.
+dojo.t_modeSuffixes = {trials = true, tutorial = true}
+local function f_resolveModeKeys(node, id)
+	if type(node) ~= 'table' then
+		return node
+	end
+	local hasVariant = false
+	for k in pairs(dojo.t_modeSuffixes) do
+		if node[k] ~= nil then
+			hasVariant = true
+			break
+		end
+	end
+	if hasVariant then
+		if node[id] ~= nil then
+			return f_resolveModeKeys(node[id], id)
+		end
+		return node.__value
+	end
+	node.__order = nil
+	node.__value = nil
+	for k, v in pairs(node) do
+		node[k] = f_resolveModeKeys(v, id)
+	end
+	return node
+end
+
+-- Read a profile's UI from dojo.def: [Dojo] plus its own section, old names moved, [Options] on top.
+local function f_readUI(p)
+	local path = modulePath .. dojo.uiDef
+	local ok, ini = pcall(loadIni, path, true, true)
+	if not ok or type(ini) ~= 'table' then
+		print('Dojo: could not read ' .. path .. '; the ' .. p.label .. ' UI falls back to defaults.')
+		ini = {}
+	end
+	for sec, t in pairs(ini) do
+		ini[sec] = f_resolveModeKeys(t, p.id)
+	end
+	local sections = p.uiSections
+	if type(ini[sections[1]]) ~= 'table' and type(ini.trials_mode) == 'table' then
+		sections = {'trials_mode'}
+		for i = 2, #p.uiSections do
+			if p.uiSections[i] ~= 'trials_mode' then
+				table.insert(sections, p.uiSections[i])
+			end
+		end
+	end
+	local root = {}
+	for i, sec in ipairs(sections) do
+		local t = ini[sec]
+		if type(t) == 'table' then
+			-- Move an old spelling to its neutral name unless that key exists.
+			for _, a in ipairs(dojo.t_uiAliases) do
+				local node, from, to = t, a[1], a[2]
+				if #a == 3 then
+					node, from, to = t[a[1]], a[2], a[3]
+				end
+				if type(node) == 'table' and node[from] ~= nil then
+					if node[to] == nil then
+						node[to] = node[from]
+					end
+					node[from] = nil
+				end
+			end
+			f_overlayUI(root, t)
+		elseif i == 1 then
+			print('Dojo: ' .. path .. ' has no [' .. sec:gsub('_', ' ') .. '] section; the ' .. p.label .. ' UI falls back to defaults.')
+		end
+	end
+	local o = p.opts
+	root.layout = tostring(o.Layout):lower() == 'horizontal' and 'horizontal' or 'vertical'
+	root.resetonsuccess = f_bool(o.ResetOnSuccess, false)
+	if type(root.textbox) ~= 'table' then root.textbox = {} end
+	if o.Textboxes ~= nil then
+		root.textbox.visible = tostring(o.Textboxes):lower() ~= 'hide'
+	end
+	local lc = type(root.localcoord) == 'table' and root.localcoord or {}
+	root.localcoord = {tonumber(lc[1]) or 320, tonumber(lc[2]) or 240}
+	return root
+end
+
+--;---------- Defaults ----------
+
+-- Fill a node's missing keys from spec; table defaults are copied and complete partial lists.
+local function f_defaults(node, spec)
+	for k, d in pairs(spec) do
+		if type(d) == 'table' then
+			if type(node[k]) ~= 'table' then
+				node[k] = {}
+			end
+			for i, di in ipairs(d) do
+				node[k][i] = tonumber(node[k][i]) or di
+			end
+		elseif type(d) == 'number' then
+			node[k] = tonumber(node[k]) or d
+		elseif node[k] == nil then
+			node[k] = d
+		end
+	end
+	return node
+end
+
+-- Default everything dojo.def may leave out; text fonts default to -1 (draws nothing).
+local function f_uiDefaults(ui)
+	local lx, ly = ui.localcoord[1], ui.localcoord[2]
+	local cx, cy = lx / 2, ly / 2
+	local palfx = {add = {0, 0, 0}, mul = {256, 256, 256}, sinadd = {0, 0, 0, 0}, invertall = 0, color = 256}
+	-- When the lesson list shows: select (pre-fight), start (over the match) or off.
+	ui.listdisplay = tostring(ui.listdisplay or ''):lower()
+	if ui.listdisplay ~= 'select' and ui.listdisplay ~= 'off' then
+		ui.listdisplay = 'start'
+	end
+
+	-- Lesson select menu.
+	local m = f_defaults(f_node(ui, 'menu'), {pos = {0, 0}, spacing = {0, 20}, layerno = 2})
+	m.visibleitems = math.max(1, tonumber(m.visibleitems) or 10)
+	m.headerdisplay = tostring(m.headerdisplay or ''):lower() == 'sidebyside' and 'sidebyside' or 'default'
+	f_defaults(f_node(m, 'header'), {spacing = {120, 0}})
+	f_defaults(f_node(m, 'header', 'value'), {text = '%s'})
+	-- Restyles inherit what they leave out from the style they restyle.
+	for _, r in ipairs({
+		{{'header', 'active', 'text'}, {'header', 'text'}},
+		{{'header', 'active', 'value'}, {'header', 'value'}},
+		{{'header', 'active', 'bg'}, {'header', 'bg'}},
+		{{'item', 'locked', 'text'}, {'item', 'text'}},
+	}) do
+		local node, base = f_node(m, unpack(r[1])), f_node(m, unpack(r[2]))
+		for k, v in pairs(base) do
+			if node[k] == nil then node[k] = v end
+		end
+	end
+	for _, path in ipairs({
+		{'bg'}, {'front'}, {'cursor'}, {'header'}, {'header', 'bg'}, {'header', 'active', 'bg'},
+		{'item', 'bg'}, {'item', 'active', 'bg'},
+	}) do
+		f_defaults(f_node(m, unpack(path)), {offset = {0, 0}, layerno = m.layerno})
+	end
+	-- Status marks and arrows draw as art when they name some, else as text.
+	for _, path in ipairs({
+		{'title'}, {'besttime'}, {'header', 'text'}, {'header', 'value'},
+		{'header', 'active', 'text'}, {'header', 'active', 'value'},
+		{'item', 'text'}, {'item', 'active', 'text'}, {'item', 'selected', 'text'}, {'item', 'locked', 'text'},
+		{'status', 'cleared'}, {'status', 'uncleared'}, {'status', 'locked'}, {'arrow', 'up'}, {'arrow', 'down'},
+	}) do
+		f_defaults(f_node(m, unpack(path)), {offset = {0, 0}, font = {-1}, scale = {1, 1}, text = '', layerno = m.layerno})
+	end
+	f_defaults(f_node(m, 'status'), {offset = {0, 0}})
+	-- The rect under the cursor row; window relative to the row, zero size draws nothing.
+	f_defaults(f_node(m, 'item', 'active', 'overlay'),
+		{window = {0, 0, 0, 0}, col = {255, 255, 255}, alpha = {32, 255}, visible = true, layerno = m.layerno})
+	-- A category restyle (menu.item.<id> / menu.header.<id>) inherits from the plain style.
+	local notCats = {text = true, bg = true, active = true, selected = true, locked = true,
+		overlay = true, value = true, spacing = true, offset = true}
+	local restyled = {
+		item = {{'text'}, {'bg'}, {'active', 'text'}, {'active', 'bg'}, {'active', 'overlay'}, {'selected', 'text'}},
+		header = {{'text'}, {'value'}, {'bg'}, {'active', 'text'}, {'active', 'value'}, {'active', 'bg'}},
+	}
+	for group, paths in pairs(restyled) do
+		for cat, restyle in pairs(m[group]) do
+			if type(cat) == 'string' and type(restyle) == 'table' and not notCats[cat] then
+				for _, path in ipairs(paths) do
+					local declared = restyle
+					for _, k in ipairs(path) do
+						declared = type(declared) == 'table' and declared[k] or nil
+					end
+					if type(declared) == 'table' then
+						for k, v in pairs(f_node(m, group, unpack(path))) do
+							if declared[k] == nil then declared[k] = v end
+						end
+					end
+				end
+			end
+		end
+	end
+	f_defaults(f_node(m, 'overlay'), {window = {0, 0, lx, ly}, col = {0, 0, 0}, alpha = {0, 128}, layerno = 0})
+
+	-- Steps: per-state bg and palfx; horizontal glyphs always align 1.
+	for _, sub in ipairs({'upcomingstep', 'currentstep', 'completedstep'}) do
+		for _, layout in ipairs({'vertical', 'horizontal'}) do
+			local bg = f_defaults(f_node(ui, sub, layout, 'bg'), {offset = {0, 0}, scale = {1, 1}})
+			f_defaults(f_node(bg, 'palfx'), palfx)
+			f_defaults(f_node(ui, sub, layout, 'glyphs', 'palfx'), palfx)
+			if layout == 'horizontal' then
+				f_defaults(f_node(bg, 'tail'), {offset = {0, 0}, scale = {1, 1}})
+				f_defaults(f_node(bg, 'head'), {offset = {0, 0}, scale = {1, 1}})
+			end
+		end
+	end
+	for _, layout in ipairs({'vertical', 'horizontal'}) do
+		local g = f_defaults(f_node(ui, 'glyphs', layout), {offset = {0, 0}, scale = {1, 1}, spacing = {0, 0}, align = 1})
+		if layout == 'horizontal' then g.align = 1 end
+	end
+	-- The palfx the select screen grays portraits with.
+	f_defaults(f_node(ui, 'selscreenpalfx'), palfx)
+
+	-- Instruction pages, hints, demo labels and rep counter; each page builds its own portrait.
+	local ins = f_defaults(f_node(ui, 'instructions'), {pos = {cx, cy}, snd = {-1, 0}})
+	f_defaults(f_node(ins, 'overlay'), {visible = true, window = {-cx, -cy, cx, cy}, col = {0, 0, 0}, alpha = {0, 160}, layerno = 2})
+	f_defaults(f_node(ins, 'text'), {window = {-cx * 0.6, -cy * 0.4, cx * 0.6, cy * 0.4}, drawspeed = 0})
+	f_defaults(f_node(ins, 'page'), {snd = {-1, 0}})
+	local por = f_defaults(f_node(ins, 'portrait'), {offset = {0, 0}, scale = {1, 1}, window = {0, 0, 0, 0}, facing = 1, layerno = 2})
+	por.source = tostring(por.source or 'system'):lower():gsub('"', '')
+	if por.source ~= 'system' and por.source ~= 'char' then
+		print('Dojo: instructions.portrait.source must be "system" or "char"; using "system".')
+		por.source = 'system'
+	end
+	f_defaults(f_node(ui, 'hint'), {pos = {cx, ly - 40}})
+	f_defaults(f_node(ui, 'hint', 'text'), {window = {0, 0, 0, 0}})
+	f_defaults(f_node(ui, 'demo'), {pos = {cx, 80}})
+	f_defaults(f_node(ui, 'demoprompt'), {pos = {cx, ly - 80}})
+	f_defaults(f_node(ui, 'demoonlyprompt'), {pos = {cx, ly - 80}})
+	f_defaults(f_node(ui, 'demoonlyprompt', 'text'), {last = 'Confirm: lesson list    Back: instructions'})
+	f_defaults(f_node(ui, 'repcounter'), {pos = {cx, 40}})
+	-- pos alone places the rep counter; its text offset is ignored.
+	f_node(ui, 'repcounter', 'text').offset = {0, 0}
+	for _, n in ipairs({f_node(ins, 'bg'), f_node(ins, 'front'), f_node(ui, 'hint', 'bg'), f_node(ui, 'demo', 'bg')}) do
+		f_defaults(n, {offset = {0, 0}, layerno = 2})
+	end
+	for _, t in ipairs({
+		{f_node(ins, 'title'), '%s', 2},
+		{ins.text, '', 2},
+		{ins.page, '%s/%t', 2},
+		{f_node(ins, 'prompt'), '', 2},
+		{ui.hint.text, '%s'},
+		{f_node(ui, 'demo', 'text'), 'DEMO'},
+		{f_node(ui, 'demoprompt', 'text'), 'Pause and pick Watch Demo to see it done'},
+		{ui.demoonlyprompt.text, 'Confirm: next lesson    Back: instructions'},
+		{ui.repcounter.text, '%s/%t'},
+	}) do
+		f_defaults(t[1], {offset = {0, 0}, font = {-1}, scale = {1, 1}, text = t[2], layerno = t[3]})
+	end
+end
+
+--;---------- Anchors ----------
+-- How x follows the canvas width: left keeps x, right its edge distance, center its fraction.
+local t_anchorFactor = {left = 0, center = 0.5, right = 1}
+
+-- The profile's anchored x values with their authored values, so relayouts never drift.
+local function f_uiAnchors(ui)
+	local lx = ui.localcoord[1]
+	local list = {}
+	for _, path in ipairs({
+		{'counter'}, {'totaltimer'}, {'currenttimer'}, {'repcounter'}, {'reset', 'text'}, {'success'},
+		{'allclear'}, {'textbox'}, {'menu'},
+		{'title', 'vertical'}, {'steps', 'vertical'}, {'title', 'horizontal'}, {'steps', 'horizontal'},
+	}) do
+		local node = f_node(ui, unpack(path))
+		local pos = node.pos
+		if type(pos) == 'table' and type(pos[1]) == 'number' then
+			local a = tostring(node.anchor or ''):lower()
+			if t_anchorFactor[a] == nil then
+				a = (pos[1] <= lx / 3 and 'left') or (pos[1] >= lx * 2 / 3 and 'right') or 'center'
+			end
+			list[#list + 1] = {t = pos, i = 1, orig = pos[1], factor = t_anchorFactor[a]}
+		end
+	end
+	for _, w in ipairs({
+		{f_node(ui, 'steps', 'vertical', 'window'), 'withouttextbox'},
+		{f_node(ui, 'steps', 'vertical', 'window'), 'withtextbox'},
+		{f_node(ui, 'steps', 'horizontal', 'window'), 'withouttextbox'},
+		{f_node(ui, 'steps', 'horizontal', 'window'), 'withtextbox'},
+		{f_node(ui, 'menu', 'overlay'), 'window'},
+	}) do
+		local t = w[1][w[2]]
+		if type(t) == 'table' and type(t[3]) == 'number' then
+			list[#list + 1] = {t = t, i = 1, orig = t[1], factor = 0}
+			list[#list + 1] = {t = t, i = 3, orig = t[3], factor = 1}
+		end
+	end
+	return list
+end
+
+-- Follow the live aspect: canvas as wide as the screen (min 4:3), anchored x values moved to match.
+function dojo.f_syncAspect()
+	local aspect = dojo.mtlcx / dojo.mtlcy
+	local ok, w, h = pcall(function() return screenWidth(), screenHeight() end)
+	if ok and type(w) == 'number' and type(h) == 'number' and w > 0 and h > 0 then
+		aspect = w / h
+	end
+	dojo.vislcx = math.max(dojo.mtlcy * 4 / 3, dojo.mtlcy * aspect)
+	local p = dojo.profile
+	if p.anchored == nil or p.vislcx == dojo.vislcx then
+		return
+	end
+	p.vislcx = dojo.vislcx
+	for _, v in ipairs(p.anchored) do
+		v.t[v.i] = v.orig + (dojo.vislcx - dojo.mtlcx) * v.factor
+	end
+end
+
+--;---------- Building and switching profiles ----------
+-- Build a profile: its UI, anchors and saved progress.
+function dojo.f_buildProfile(p)
+	f_loadAssets()
+	p.ui = f_readUI(p)
+	f_uiDefaults(p.ui)
+	p.anchored = f_uiAnchors(p.ui)
+	-- The canvas width the anchored x values are laid out for.
+	p.vislcx = p.ui.localcoord[1]
+	p.progress = dojo.f_loadProgress(p)
+	p.built = true
+end
+
+-- Put a profile in force (building it if needed); dojo.profile/ui/mtlcx/mtlcy then point at it.
+function dojo.f_useProfile(p)
+	if not p.built then
+		dojo.f_buildProfile(p)
+	end
+	dojo.profile = p
+	dojo.ui = p.ui
+	dojo.mtlcx, dojo.mtlcy = p.ui.localcoord[1], p.ui.localcoord[2]
+	dojo.f_syncAspect()
+	dojo.f_menuValueNames()
+end
+
+--;===========================================================
+--; Lesson Files Parsing
+--;===========================================================
+-- Lesson files: [Lesson, name] (or [TrialDef, name]) sections; trial* keys alias lesson*.
+
+-- Language-suffixed keys, resolved at file end.
+local t_multilingual = {
+	['lesson.textbox'] = true,
+	['lesson.hint'] = true,
+}
+
+-- lesson.* keys holding a whole number of frames (or a count), 0 or more.
+local t_lessonCounts = {
+	dummyjumpdelay = 'jumpdelay',
+	dummybuttondelay = 'buttondelay',
+	['repeat'] = 'reps',
+	hintafter = 'hintafter',
+	demoafter = 'demoafter',
+	dummyscriptdelay = 'dummyscriptdelay',
+}
+
+-- lessonstep list fields: commas separate microsteps; id lists take '|' alternatives.
+local t_stepIdLists = {stateno = true, animno = true, projid = true, p2stateno = true}
+local t_stepNumLists = {hitcount = true, validfortickcount = true}
+local t_stepBoolLists = {isthrow = true, iscounterhit = true, ishelper = true, isproj = true, isguarded = true}
+local t_guardValues = {any = true, high = true, low = true, air = true}
+
+-- Chapter ids that collide with a menu.item / menu.header key get a trailing underscore.
+local t_reservedCats = {all = true, other = true, text = true, bg = true, active = true, selected = true,
+	overlay = true, locked = true, value = true, spacing = true, offset = true}
+
+-- Chapter display names by id, filled as files are read.
+dojo.chapterNames = dojo.chapterNames or {}
+
+local function f_newLesson(name)
+	return {
+		name = name,
+		dummymode = "stand",
+		guardmode = "none",
+		buttonjam = "none",
+		buttondelay = nil, -- resolved per mode when the Lesson starts
+		jumpdelay = dojo.jumpDelayDefault,
+		active = false,
+		complete = false,
+		p1life = -1,
+		p2life = -1,
+		playerpos = nil,
+		dummypos = nil,
+		playerposoffset = {0,0},
+		dummyposoffset = {0,0},
+		showforvar = {nil},
+		showforval = {nil},
+		elapsedtime = 0,
+		textbox = "",
+		starttick = roundTime()+1,
+		steps = {},
+		-- Tutorial Mode additions
+		chapter = "",
+		showforchars = nil, -- lowercase names / folders / def paths; nil = everyone
+		playerchar = nil, -- Game Tutorial: forced P1 (select.def spelling)
+		dummychar = nil,  -- Game Tutorial: forced P2 (select.def spelling)
+		stage = nil, -- Game Tutorial: forced stage (select.def spelling)
+		reps = 1,        -- clears needed (lesson.repeat)
+		repsdone = 0,
+		hint = "",
+		hintafter = 0,   -- failures before the hint shows; 0 = shown from the start
+		demoafter = 0,   -- failures before the demo is offered; 0 = never offered
+		fails = 0,
+		demoscript = "",
+		dummyscript = "",
+		dummyscriptloop = false,
+		dummyscriptdelay = 0,
+		pages = {},
+	}
+end
+
+local function f_newStep()
+	return {
+		numofmicrosteps = 1,
+		text = "",
+		glyphs = "",
+		stateno = {},
+		animno = {},
+		projid = {},
+		p2stateno = {},
+		hitcount = {},
+		stephitscount = {},
+		comboCountonstep = {},
+		isthrow = {},
+		ishelper = {},
+		isproj = {},
+		iscounterhit = {},
+		isguarded = {},
+		guard = {},
+		validfortickcount = {},
+		validforvar = {},
+		validforval = {},
+		glyphline = {
+			vertical = {glyph = {}, width = {}, alignOffset = {}, lengthOffset = {}, scale = {}},
+			horizontal = {glyph = {}, width = {}, alignOffset = {}, lengthOffset = {}, scale = {}},
+		},
+	}
+end
+
+-- Picks the text for the configured language: .<lang>, then .en, then the bare key.
+local function f_pickLang(cands, lang)
+	if cands == nil then
+		return nil
+	end
+	return cands[lang] or cands.en or cands['']
+end
+
+-- Parse a lesson file into {lessons}, or nil; gating comes from config.ini [Gating].
+function dojo.f_parseFile(path, track, label)
+	local ok, src = pcall(loadText, path)
+	if not ok or type(src) ~= 'string' then
+		print('Dojo: could not read lesson file ' .. tostring(path) .. '.')
+		return nil
+	end
+	label = label or path
+	local lang = tostring(gameOption('Config.Language') or 'en'):lower()
+	local function warn(msg)
+		print('Dojo: ' .. label .. ' - ' .. msg)
+	end
+
+	local out = {lessons = {}}
+	local section = nil      -- 'lesson' | 'unknown'
+	local lesson = nil       -- the lesson being read
+	local ml = nil           -- multilingual candidates for the current lesson: ml[key][suffix]
+	local steps = nil        -- sparse steps of the current lesson, keyed by number
+	local pageml = nil       -- page candidates: pageml[n][field][suffix]
+	local names = {}         -- dupe counter, for progress keys
+
+	local function closeSection()
+		if section == 'lesson' and lesson ~= nil then
+			lesson.textbox = f_pickLang(ml['lesson.textbox'], lang) or ''
+			lesson.hint = f_pickLang(ml['lesson.hint'], lang) or ''
+			-- Steps may be written in any order; they are numbered 1..n and a gap is reported.
+			local max = 0
+			for n in pairs(steps) do
+				if n > max then max = n end
+			end
+			for n = 1, max, 1 do
+				local s = steps[n]
+				if s == nil then
+					warn('"' .. lesson.name .. '" has no step.' .. n .. '; the steps after it are numbered down.')
+				else
+					local step = s.step
+					step.text = f_pickLang(s.text, lang) or ''
+					-- Microstep count from the id lists; unset microstep fields get defaults.
+					step.numofmicrosteps = math.max(1, #step.stateno, #step.animno, #step.projid, #step.p2stateno, #step.guard)
+					for k = 1, step.numofmicrosteps, 1 do
+						if step.stephitscount[k] == nil then step.stephitscount[k] = 0 end
+						if step.comboCountonstep[k] == nil then step.comboCountonstep[k] = 0 end
+						if step.hitcount[k] == nil then step.hitcount[k] = 1 end
+						for f in pairs(t_stepBoolLists) do
+							if step[f][k] == nil then step[f][k] = false end
+						end
+					end
+					lesson.steps[#lesson.steps + 1] = step
+				end
+			end
+			local pmax = 0
+			for n in pairs(pageml) do
+				if n > pmax then pmax = n end
+			end
+			for n = 1, pmax, 1 do
+				local p = pageml[n]
+				if p ~= nil then
+					lesson.pages[#lesson.pages + 1] = {
+						title = f_pickLang(p.title, lang) or '',
+						text = f_pickLang(p.text, lang) or '',
+						portrait = p.portrait, -- the page's own spr / anim / source; nil uses the def's
+						snd = p.snd,
+					}
+				end
+			end
+			-- Input scripts are read now, so a typo is reported at load rather than when played.
+			for _, f in ipairs({'demoscript', 'dummyscript'}) do
+				if lesson[f] ~= '' then
+					local frames, why = dojo.f_parseScript(lesson[f])
+					if frames == nil then
+						warn('"' .. lesson.name .. '" has an unreadable ' .. f .. ' (' .. why .. '); it is ignored.')
+						lesson[f] = ''
+					else
+						lesson[f == 'demoscript' and 'demoframes' or 'dummyframes'] = frames
+					end
+				end
+			end
+			if #lesson.steps == 0 then
+				warn('"' .. lesson.name .. '" has no steps and is skipped.')
+			else
+				names[lesson.name] = (names[lesson.name] or 0) + 1
+				lesson.key = lesson.name
+				if names[lesson.name] > 1 then
+					lesson.key = lesson.name .. ' #' .. names[lesson.name]
+				end
+				lesson.track = track
+				lesson.file = path:gsub('\\', '/'):lower()
+				out.lessons[#out.lessons + 1] = lesson
+			end
+		end
+		section, lesson, ml, steps, pageml = nil, nil, nil, nil, nil
+	end
+
+	local lineno = 0
+	for line in src:gmatch("([^\r\n]*)\r?\n?") do
+		lineno = lineno + 1
+		line = line:gsub('%s*;.*$', '')
+		local head = line:match('^%s*%[(.-)%]%s*$')
+		if head ~= nil then
+			closeSection()
+			local kind, name = head:match('^%s*([^,]-)%s*,%s*(.-)%s*$')
+			if kind == nil then
+				kind, name = head:match('^%s*(.-)%s*$'), ''
+			end
+			kind = kind:lower()
+			ml, steps, pageml = {}, {}, {}
+			if kind == 'lesson' or kind == 'trialdef' then
+				section = 'lesson'
+				if name == '' then
+					name = (dojo.profile.id == 'trials' and 'Trial ' or 'Lesson ') .. tostring(#out.lessons + 1)
+				end
+				lesson = f_newLesson(name)
+			elseif kind == 'chapter' then
+				section = 'unknown'
+				warn('[Chapter] sections are no longer read (line ' .. lineno .. '); a chapter is named by chapter = on its entries.')
+			elseif kind == 'tutorial' then
+				section = 'unknown'
+				warn('[Tutorial] sections are no longer read (line ' .. lineno .. '); gating is set in config.ini [Gating].')
+			else
+				section = 'unknown'
+				warn('unknown section [' .. head .. '] on line ' .. lineno .. '; its keys are ignored.')
+			end
+		elseif line:find('=') then
+			local key = line:match('^%s*(.-)%s*=') :lower()
+			local raw = line:match('=%s*(.-)%s*$') or ''
+			local val = raw:lower()
+			-- Short keys (hint, step.1.stateno) are expanded to their prefixed form.
+			local written = key
+			key = key:gsub('^trialstep%.', 'lessonstep.'):gsub('^trial%.', 'lesson.'):gsub('^step%.', 'lessonstep.')
+			if section == 'lesson' and not key:find('^lesson%.') and not key:find('^lessonstep%.') then
+				key = 'lesson.' .. key
+			end
+			if section == 'lesson' then
+				local sn, field = key:match('^lessonstep%.(%d+)%.(.+)$')
+				local pn, pfield = key:match('^lesson%.page%.(%d+)%.(.+)$')
+				if sn ~= nil then
+					sn = tonumber(sn)
+					steps[sn] = steps[sn] or {step = f_newStep(), text = {}}
+					local s = steps[sn]
+					local step = s.step
+					local tsuffix = field == 'text' and '' or field:match('^text%.(%a%a%a?)$')
+					if tsuffix ~= nil then
+						s.text[tsuffix] = raw
+					elseif raw:gsub('%s+', '') == '' then
+						-- declared but empty: leave the default
+					elseif field == 'glyphs' then
+						step.glyphs = raw
+					elseif t_stepIdLists[field] then
+						-- '1, 2|3' -> {{1}, {2, 3}}
+						step[field] = f_split(val, function(id) return f_split(id, tonumber, '|') end)
+					elseif t_stepNumLists[field] then
+						step[field] = f_split(val, tonumber)
+					elseif t_stepBoolLists[field] then
+						step[field] = f_split(val, function(b) return f_bool(b, false) end)
+					elseif field == 'guard' then
+						step.guard = main.f_strsplit(',', (val:gsub('%s+', '')))
+						for k, g in ipairs(step.guard) do
+							if not t_guardValues[g] then
+								warn('"' .. lesson.name .. '" step.' .. sn .. '.guard has an unknown value (' .. g .. '); expected any, high, low or air.')
+								step.guard[k] = 'any'
+							end
+						end
+					elseif field == 'validforvarvalpairs' then
+						local pairs_ = f_split(val, tonumber)
+						step.validforvar, step.validforval = {}, {}
+						for k = 1, #pairs_ - 1, 2 do
+							step.validforvar[#step.validforvar + 1] = pairs_[k]
+							step.validforval[#step.validforval + 1] = pairs_[k + 1]
+						end
+					else
+						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
+					end
+				elseif pn ~= nil then
+					pn = tonumber(pn)
+					pageml[pn] = pageml[pn] or {title = {}, text = {}, portrait = {}}
+					local pg = pageml[pn]
+					local f, suffix = pfield:match('^(%a+)%.?(%a*)$')
+					if f == 'title' or f == 'text' then
+						pg[f][suffix or ''] = raw
+					elseif pfield == 'portrait.spr' or pfield == 'snd' then
+						-- g,n. -1 turns it off for this page, where the def would otherwise supply one.
+						local nums = f_split(val, tonumber)
+						if tonumber(nums[1]) ~= nil then
+							local v = {nums[1], tonumber(nums[2]) or 0}
+							if pfield == 'snd' then pg.snd = v else pg.portrait.spr = v end
+						elseif val ~= '' then
+							warn('"' .. lesson.name .. '" has an invalid ' .. written .. ' (' .. val .. '). Expected group, number.')
+						end
+					elseif pfield == 'portrait.anim' then
+						if tonumber(val) ~= nil then
+							pg.portrait.anim = tonumber(val)
+						elseif val ~= '' then
+							warn('"' .. lesson.name .. '" has an invalid ' .. written .. ' (' .. val .. '). Expected an action number.')
+						end
+					elseif pfield == 'portrait.source' then
+						local v = val:gsub('"', '')
+						if v == 'system' or v == 'char' then
+							pg.portrait.source = v
+						elseif v ~= '' then
+							warn('"' .. lesson.name .. '" has an unknown ' .. written .. ' (' .. v .. '); expected system or char.')
+						end
+					else
+						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
+					end
+				else
+					local base, suffix = key, ''
+					if not t_multilingual[key] then
+						base, suffix = key:match('^(.-)%.(%a%a%a?)$')
+					end
+					local f = key:match('^lesson%.(.+)$')
+					if base ~= nil and t_multilingual[base] then
+						ml[base] = ml[base] or {}
+						ml[base][suffix] = raw
+					elseif f == nil then
+						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
+					elseif f == 'difficulty' then
+						warn('"' .. lesson.name .. '" sets difficulty, which is no longer read; group lessons with chapter = instead.')
+					elseif f == 'chapter' then
+						-- The chapter id: the name folded to a dojo.def key (menu.item.<id>).
+						local id = raw:lower():gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
+						if id ~= '' and t_reservedCats[id] then
+							id = id .. '_'
+						end
+						lesson.chapter = id
+						if lesson.chapter ~= '' and dojo.chapterNames[lesson.chapter] == nil then
+							dojo.chapterNames[lesson.chapter] = raw
+						end
+					elseif f == 'showforchars' or f == 'chars' then -- chars: the old name
+						lesson.showforchars = {}
+						for _, c in ipairs(main.f_strsplit(',', val)) do
+							c = c:gsub('\\', '/'):match('^%s*(.-)%s*$')
+							if c ~= '' then lesson.showforchars[c] = true end
+						end
+					elseif f == 'playerchar' then
+						-- Game-wide lessons only: in a character's file P1 is that character already.
+						if track ~= 'system' then
+							warn('"' .. lesson.name .. '" sets playerchar, which only game-wide lessons take; it is ignored.')
+						elseif val ~= '' then
+							lesson.playerchar = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
+						end
+					elseif f == 'dummychar' then
+						-- Game-wide lessons only: only the Game Tutorial can reload the match for it.
+						if track ~= 'system' then
+							warn('"' .. lesson.name .. '" sets dummychar, which only game-wide lessons take; it is ignored.')
+						elseif val ~= '' then
+							lesson.dummychar = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
+						end
+					elseif f == 'stage' then
+						-- Game-wide lessons only: only the Game Tutorial can reload the match for it.
+						if track ~= 'system' then
+							warn('"' .. lesson.name .. '" sets stage, which only game-wide lessons take; it is ignored.')
+						elseif val ~= '' then
+							lesson.stage = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
+						end
+					elseif f == 'dummymode' then
+						lesson.dummymode = val
+					elseif f == 'guardmode' then
+						lesson.guardmode = val
+						if dojo.t_guardMode[val] == nil then
+							warn('"' .. lesson.name .. '" has an unknown guardmode (' .. val .. '); expected none, auto, afterhit or random.')
+						end
+					elseif f == 'dummybuttonjam' then
+						lesson.buttonjam = val
+					elseif t_lessonCounts[f] then
+						local n = tonumber(val)
+						if n ~= nil and n >= 0 and n == math.floor(n) then
+							lesson[t_lessonCounts[f]] = n
+						elseif val ~= '' then
+							warn('"' .. lesson.name .. '" has an invalid ' .. f .. ' (' .. val .. '). Expected a whole number, 0 or more.')
+						end
+					elseif f == 'playerlife' then
+						lesson.p1life = tonumber(val)
+					elseif f == 'dummylife' then
+						lesson.p2life = tonumber(val)
+					elseif f == 'playerposoffset' or f == 'dummyposoffset' then
+						if val:gsub('%s+', '') ~= '' then
+							lesson[f] = f_split(val, tonumber)
+						end
+					elseif f == 'playerpos' or f == 'dummypos' then
+						lesson[f] = val
+					elseif f == 'showforvarvalpairs' or f == 'showvarvalpairs' then
+						local temp = main.f_strsplit(',', (val:gsub('%s+', '')))
+						lesson.showforvar = {}
+						lesson.showforval = {}
+						for k = 1, #temp - 1, 2 do
+							lesson.showforvar[#lesson.showforvar + 1] = tonumber(temp[k])
+							lesson.showforval[#lesson.showforval + 1] = f_split(temp[k + 1], tonumber, '|')
+						end
+					elseif f == 'demoscript' or f == 'dummyscript' then
+						lesson[f] = raw
+					elseif f == 'dummyscriptloop' then
+						lesson.dummyscriptloop = f_bool(val, false)
+					else
+						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
+					end
+				end
+			end
+		end
+	end
+	closeSection()
+	-- [Gating]: a listed source that isn't off locks each entry until the one before it is cleared.
+	local gv = dojo.ini.Gating[track == 'system' and 'SystemTutorial'
+		or (dojo.profile.id == 'trials' and 'Trials' or 'CharacterGuides')]
+	local gated = f_bool(gv, gv ~= nil)
+	for _, l in ipairs(out.lessons) do
+		l.gated = gated
+	end
+	return out
+end
+
+--;---------- Which lessons a character is offered ----------
+-- The track's lessons for charData (nil: Game Tutorial), system first, as copies; anyOnly: whether any.
+local t_demoOnlyWarned = {}
+function dojo.f_lessonsFor(charData, anyOnly)
+	-- Names showforchars can match, lowercase: name, def path, folder, def name, chars/ path, select entry.
+	local names = {}
+	if type(charData) == 'table' then
+		if type(charData.name) == 'string' then names[charData.name:lower()] = true end
+		if type(charData.def) == 'string' then
+			local def = charData.def:gsub('\\', '/'):lower()
+			names[def] = true
+			for _, pat in ipairs({'([^/]+)/[^/]*$', '([^/]+)%.def$', '^chars/(.*)$'}) do
+				local n = def:match(pat)
+				if n ~= nil then names[n] = true end
+			end
+		end
+		if type(charData.char) == 'string' then names[charData.char:gsub('\\', '/'):lower()] = true end
+	end
+	local cands = {}
+	if dojo.profile.system then
+		for _, l in ipairs(dojo.systemLessons) do
+			local admitted = l.showforchars == nil
+			for n in pairs(l.showforchars ~= nil and names or {}) do
+				if l.showforchars[n] then
+					admitted = true
+					break
+				end
+			end
+			if (dojo.track == 'game' and l.showforchars == nil)
+				or (dojo.track == 'chars' and l.showforchars ~= nil and admitted)
+				or (dojo.track ~= 'game' and dojo.track ~= 'chars' and type(charData) == 'table' and admitted) then
+				cands[#cands + 1] = l
+			end
+		end
+	end
+	local own = dojo.track ~= 'game' and type(charData) == 'table' and charData[dojo.profile.dataField] or nil
+	for _, l in ipairs(type(own) == 'table' and own or {}) do
+		cands[#cands + 1] = l
+	end
+	local out = {}
+	for _, l in ipairs(cands) do
+		if dojo.demoOnly and l.demoscript == '' then
+			if not t_demoOnlyWarned[l] then
+				t_demoOnlyWarned[l] = true
+				print('Dojo: "' .. tostring(l.name) .. '" has no demoscript, so demonstrations-only leaves it out.')
+			end
+		elseif anyOnly then
+			return true
+		else
+			out[#out + 1] = main.f_tableCopy(l)
+		end
+	end
+	if anyOnly then
+		return false
+	end
+	return out
+end
+
+-- Game Tutorial cast: P1, P2 and stage from the lesson, else config, else the picks (P2 mirrors P1).
+function dojo.f_gameCast(lesson)
+	local p1 = lesson ~= nil and lesson.playerref or dojo.playerRef or dojo.pickedRef
+	local p2 = lesson ~= nil and lesson.dummyref or dojo.dummyRef or dojo.p2PickedRef or p1
+	return p1, p2, lesson ~= nil and lesson.stageref or nil
+end
+
+--;========== Entering a mode: main menu, select screen, Game Tutorial ==========
+-- Resolve a config/lesson character into the roster; nil when blank or unloadable.
+local function f_charRefFor(path, what)
+	if path == nil or path == '' then
+		return nil
+	end
+	local key = path:lower()
+	if main.t_charDef[key] == nil then
+		main.f_addChar(path .. ', order = 0, ordersurvival = 0, exclude = 1', true, false)
+	end
+	if main.t_charDef[key] == nil then
+		print('Dojo: ' .. what .. ' (' .. path .. ') could not be loaded.')
+	end
+	return main.t_charDef[key]
+end
+
+-- Resolve a lesson stage into a stage ref; nil when blank or unloadable.
+local function f_stageRefFor(path, what)
+	if path == nil or path == '' then
+		return nil
+	end
+	local ref = main.t_stageDef[path:lower()]
+	if ref == nil then
+		ref = main.f_addStage(path)
+	end
+	if ref == nil then
+		print('Dojo: ' .. what .. ' (' .. path .. ') could not be loaded.')
+	end
+	return ref
+end
+
+-- Enter a track: put its profile in force and set up an endless one-character match against a dummy.
+local function f_enterTrack(track)
+	local tr = dojo.t_tracks[track]
+	dojo.f_useProfile(dojo.t_profiles[tr.profile])
+	local p = dojo.profile
+	dojo.track = track
+	dojo.demoOnly = dojo.t_demoOnlyTracks[track] == true
+	dojo.gameStage = nil
+	main.motif.dialogue = false
+	main.roundTime = -1
+	if p.stagePath == '' then
+		main.stageMenu = true
+	end
+	main.teamMenu[1].ratio = false
+	main.teamMenu[1].simul = false
+	main.teamMenu[1].single = true
+	main.teamMenu[1].tag = false
+	main.teamMenu[1].turns = false
+	main.teamMenu[2].single = true
+	main.matchWins.draw = {0, 0}
+	main.matchWins.simul = {0, 0}
+	main.matchWins.single = {0, 0}
+	main.matchWins.tag = {0, 0}
+	-- Select screen title: the track's itemname, its legacy one, the profile's, then its label.
+	local titles = motif.select_info.title.text or {}
+	local title = p.label
+	for _, k in ipairs({tr.itemname, tr.legacy or tr.itemname, p.title}) do
+		if type(titles[k]) == 'string' and titles[k] ~= '' then
+			title = titles[k]
+			break
+		end
+	end
+	textImgSetText(motif.select_info.title.TextSpriteData, title)
+	remapInput(1, getLastInputController())
+	remapInput(getLastInputController(), 1)
+	setGameMode(p.gamemode)
+	setHomeTeam(1)
+	if track == 'game' then
+		-- Load every forced P1, P2 and stage once; one that fails is not retried.
+		dojo.playerRef = f_charRefFor(p.playerCharPath, 'TutorialPlayerChar')
+		if dojo.playerRef == nil then
+			p.playerCharPath = ''
+		end
+		for _, l in ipairs(dojo.systemLessons) do
+			if l.playerchar ~= nil and l.playerref == nil and not l.playercharFailed then
+				l.playerref = f_charRefFor(l.playerchar, 'playerchar of "' .. l.name .. '"')
+				l.playercharFailed = l.playerref == nil
+			end
+			if l.dummychar ~= nil and l.dummyref == nil and not l.dummycharFailed then
+				l.dummyref = f_charRefFor(l.dummychar, 'dummychar of "' .. l.name .. '"')
+				l.dummycharFailed = l.dummyref == nil
+			end
+			if l.stage ~= nil and l.stageref == nil and not l.stageFailed then
+				l.stageref = f_stageRefFor(l.stage, 'stage of "' .. l.name .. '"')
+				l.stageFailed = l.stageref == nil
+			end
+		end
+		main.selectMenu[1] = dojo.playerRef == nil
+		main.luaPath = modulePath .. 'gametutorial.lua'
+	end
+	dojo.dummyRef = f_charRefFor(p.dummyPath, p.dummyKey)
+	if track ~= 'game' or main.selectMenu[1] then
+		if dojo.dummyRef ~= nil then
+			main.forceChar[2] = {dojo.dummyRef}
+		end
+		main.selectMenu[2] = true
+	else
+		main.selectMenu[2] = false
+		-- No select screen means no stage select; a blank TutorialStage is the engine's pick.
+		main.stageMenu = false
+	end
+	hook.run("main.t_itemname")
+	return start.f_selectMode
+end
+
+--;---------- Select screen ----------
+dojo.selectScreenPalMod = 'normal'
+
+-- Gray out select-screen portraits with no lessons on this track.
+function dojo.f_selectScreen()
+	local want = dojo.f_inMode() and dojo.track or 'normal'
+	if want == dojo.selectScreenPalMod then
+		return
+	end
+	dojo.selectScreenPalMod = want
+	local tm = dojo.ui
+	local dark = {
+		time = -1,
+		add = tm.selscreenpalfx.add,
+		mul = tm.selscreenpalfx.mul,
+		sinadd = tm.selscreenpalfx.sinadd,
+		invertall = tm.selscreenpalfx.invertall,
+		color = tm.selscreenpalfx.color,
+	}
+	local normal = {time = -1, add = {0,0,0}, mul = {256,256,256}, sinadd = {0,0,0}, invertall = 0, color = 256}
+	for row = 1, motif.select_info.rows do
+		for col = 1, motif.select_info.columns do
+			local cellIndex = (row - 1) * motif.select_info.columns + col
+			local t = start.t_grid[row][col]
+			if t.skip ~= 1 then
+				local charData = start.f_selGrid(cellIndex)
+				-- The random cell is left as the screenpack draws it.
+				if charData and charData.char_ref ~= nil and charData.hidden == 0 and charData.char ~= 'randomselect' then
+					-- Touch only cells whose state changes, so others keep their own palfx.
+					local grayed = want ~= 'normal' and not dojo.f_lessonsFor(charData, true)
+					if grayed ~= (charData.dojoGrayed == true) then
+						charData.dojoGrayed = grayed
+						animSetPalFX(charData.cell_data, grayed and dark or normal)
+						animUpdate(charData.cell_data)
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Hand TrialsStage / TutorialStage (or a Game Tutorial lesson's stage) over as the assigned stage.
+local f_setStageOrig = start.f_setStage
+function start.f_setStage(num, assigned)
+	if dojo.f_inMode() and dojo.track == 'game' and dojo.gameStage ~= nil then
+		selectStage(dojo.gameStage)
+		return dojo.gameStage
+	end
+	if dojo.f_inMode() and dojo.profile.stagePath ~= '' and not main.stageMenu then
+		local ref = f_stageRefFor(dojo.profile.stagePath, dojo.profile.stageKey)
+		if ref ~= nil then
+			return f_setStageOrig(ref, true)
+		end
+		-- Not tried again this session: the default stage stands in.
+		dojo.profile.stagePath = ''
+	end
+	return f_setStageOrig(num, assigned)
+end
+
+-- The dummy is never a CPU, even before the fight: some characters (sf3_ken) latch their AI on from one such frame.
+local f_remapAIOrig = start.f_remapAI
+function start.f_remapAI(...)
+	f_remapAIOrig(...)
+	if dojo.f_inMode() then
+		setCom(2, 0)
+	end
+end
+
+-- A cancelled pre-fight list passes as a VS cancel, so picks are restored.
+local f_selectVersusOrig = start.f_selectVersus
+function start.f_selectVersus(...)
+	if dojo.backToSelect then
+		dojo.backToSelect = false
+		return false
+	end
+	return f_selectVersusOrig(...)
+end
+
+--;---------- Game Tutorial ----------
+-- Game Tutorial loop: lesson list, match, repeat.
+function dojo.f_gameTutorialRun()
+	local selectShown = main.selectMenu[1] or main.selectMenu[2]
+	-- launchFight overwrites t_selected, so keep the select screen's picks.
+	dojo.pickedRef = start.p[1].t_selected[1] ~= nil and start.p[1].t_selected[1].ref or nil
+	dojo.p2PickedRef = nil
+	if main.selectMenu[2] and main.forceChar[2] == nil and start.p[2].t_selected[1] ~= nil then
+		dojo.p2PickedRef = start.p[2].t_selected[1].ref
+	end
+	dojo.relaunchLesson = nil
+	local sec = dojo.f_pauseSec()
+	local lessons = dojo.f_lessonsFor(nil)
+	if #lessons == 0 or sec == nil then
+		print('Dojo: the Game Tutorial has no game-wide lessons to offer; see SystemTutorial in config.ini.')
+		setMatchNo(-1)
+		return
+	end
+	while true do
+		local name = dojo.relaunchLesson
+		dojo.relaunchLesson = nil
+		if name == nil then
+			bgReset(motif.selectbgdef.BGDef)
+			playBgm({source = "motif.select", interrupt = true})
+			-- Fresh copies each time round, so the list shows what the last match cleared.
+			lessons = dojo.f_lessonsFor(nil)
+			name = dojo.f_lessonListLoop(lessons, dojo.pickedRef, sec)
+			if name == nil then
+				-- Back out: to the select screen when there was one, to the main menu otherwise.
+				if not selectShown then
+					setMatchNo(-1)
+				end
+				return
+			end
+		end
+		local lesson = nil
+		for _, l in ipairs(lessons) do
+			if l.name == name then
+				lesson = l
+				break
+			end
+		end
+		local p1, p2, stage = dojo.f_gameCast(lesson)
+		if p1 == nil then
+			print('Dojo: no character to play "' .. tostring(name) .. '" with; set TutorialPlayerChar in config.ini.')
+			setMatchNo(-1)
+			return
+		end
+		dojo.gameP1, dojo.gameP2, dojo.gameStage = p1, p2, stage
+		dojo.pendingLesson = name
+		-- launchFight replaces P1's selection when given p1char, but adds p2char to P2's.
+		start.p[2].t_selected = {}
+		start.p[2].t_selTemp = {}
+		launchFight{
+			p1char = {start.f_getCharData(p1).char},
+			p2char = {start.f_getCharData(p2).char},
+		}
+		if dojo.relaunchLesson == nil then
+			-- Leave on exit or with a select screen; otherwise Character Change returns to the list.
+			if matchNo() == -1 or selectShown then
+				return
+			end
+		end
+	end
+end
+
+--;========== Match ==========
+-- dojo.f_matchLoop (end of section) runs one frame, calling the phases above it.
+
+-- Whether P1's character has lessons on this track; settled at round start.
+local lessonsExist = false
+
+-- dummymode, buttonjam and guardmode as dojo.zss map values (see its legend).
+dojo.t_dummyMode = {stand = 0, crouch = 1, jump = 2, wjump = 3, fjump = 4, bjump = 5, fwjump = 6, bwjump = 7}
+dojo.t_buttonJam = {none = 0, a = 1, b = 2, c = 3, x = 4, y = 5, z = 6, start = 7, d = 8, w = 9}
+dojo.t_guardMode = {none = 0, afterhit = 1, auto = 2, all = 2, random = 3}
+-- dummypos values as _iksys_dojoDistance values.
+dojo.t_dummyDistance = {close = 1, medium = 2, far = 3}
+-- lesson.dummymode values that count as the dummy acting, for the distance keeping.
+dojo.t_jumpModes = {jump = true, wjump = true, fjump = true, bjump = true, fwjump = true, bwjump = true}
+-- Default lesson.dummybuttondelay: the button jam's usual gap.
+dojo.buttonJamDelayDefault = 11
+-- In jump modes it counts from takeoff: attack as soon as the dummy leaves the ground.
+dojo.buttonJamAirDelayDefault = 0
+-- Default lesson.dummyjumpdelay: jump again on landing.
+dojo.jumpDelayDefault = 0
+-- Guard-hit states from common1 (stand, crouch, air); entering one is a block.
+dojo.t_guardStates = {[150] = 'high', [151] = 'high', [152] = 'low', [153] = 'low', [154] = 'air', [155] = 'air'}
+
+-- Lay a step's glyphs out for both layouts: tokenize, then each glyph's scale, width and offsets.
+local function f_layoutGlyphs(step)
+	local ui = dojo.ui
+	-- Wrap glyph names in <>, longest first; &, < and > are escaped inside tags.
+	local line = step.glyphs
+	for name in main.f_sortKeys(motif.glyphs, function(t, a, b) return string.len(a) > string.len(b) end) do
+		local s = line
+		line = s:gsub('()' .. main.f_escapePattern(name), function(pos)
+			-- Inside a tag already; leave it to avoid nested replacements.
+			if pos > 1 and s:sub(pos - 1, pos - 1) == '<' then
+				return name
+			end
+			local escaped = name:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
+			return '<' .. escaped .. '>'
+		end)
+	end
+	line = line:gsub('%s+$', '')
+	-- Tab-separated runs: align -1 appends each run reversed, otherwise writes from the first slot.
+	for run in line:gmatch('(\t*[^\t]+)') do
+		local names = {}
+		for _, name in (run .. '<#>'):gmatch('(.-)<([^<>%s]+)>') do
+			name = name:gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
+			-- <#rrggbb>, </> and <#> are markup, not glyphs.
+			if not name:match('^#[A-Za-z0-9]+$') and not name:match('^/$') and not name:match('^#$') then
+				names[#names + 1] = name
+			end
+		end
+		for _, layout in ipairs({'vertical', 'horizontal'}) do
+			local gl = step.glyphline[layout]
+			local reversed = ui.glyphs[layout].align == -1
+			for m = 1, #names do
+				local n = reversed and #gl.glyph + 1 or m
+				gl.glyph[n] = reversed and names[#names + 1 - m] or names[m]
+				gl.width[n], gl.alignOffset[n], gl.lengthOffset[n], gl.scale[n] = 0, 0, 0, {1, 1}
+			end
+		end
+	end
+	for _, layout in ipairs({'vertical', 'horizontal'}) do
+		local gl, g = step.glyphline[layout], ui.glyphs[layout]
+		-- scalewithtext: vertical glyphs match the step text font's height, when the font gives it.
+		local fontDef = nil
+		local fnt = ui.currentstep.vertical.text.font[1]
+		if layout == 'vertical' and f_bool(g.scalewithtext, false) and fnt ~= nil and fnt ~= -1 and motif.Fnt[fnt] ~= nil then
+			fontDef = fontGetDef(motif.Fnt[fnt])
+		end
+		local alignOffset, lengthOffset = 0, 0
+		for m = 1, #gl.glyph do
+			local mg = motif.glyphs[gl.glyph[m]]
+			if mg ~= nil then
+				if g.align == 0 then
+					alignOffset = g.offset[1] * 0.5
+				elseif g.align == -1 then
+					alignOffset = g.offset[1] - mg.Size[1] * g.scale[1]
+				end
+				gl.alignOffset[m] = alignOffset
+				local sx, sy = g.scale[1], g.scale[2]
+				if fontDef ~= nil then
+					sy = fontDef.Size[2] * ui.currentstep.vertical.text.scale[2] / mg.Size[2]
+					sx = sy
+				end
+				gl.scale[m] = {sx, sy}
+				gl.width[m] = math.floor(mg.Size[1] * sx + g.spacing[1])
+				if g.align == 1 then
+					lengthOffset = lengthOffset + gl.width[m]
+				elseif g.align == -1 then
+					lengthOffset = lengthOffset - gl.width[m]
+				else
+					lengthOffset = lengthOffset + gl.width[m] / 2
+				end
+				gl.lengthOffset[m] = lengthOffset
+			end
+		end
+	end
+end
+
+-- First fight frame: build dojo.data from P1's lessons, lay glyphs out, set up banner, fade and lists.
+function dojo.f_buildMatch()
+	local opts = dojo.profile.opts
+	local d = {
+		wasPaused = false,
+		autoadvance = tostring(opts.Advancement or 'autoadvance'):lower() == 'autoadvance',
+		active = false,
+		allclear = false,
+		currentlesson = 1,
+		successlesson = nil,
+		currentlessonstep = 1,
+		currentlessonmicrostep = 1,
+		validfortickcount = 0,
+		comboCounter = 0,
+		-- No-hit steps key off state entries; nohitinstance stops reuse.
+		stateinstance = 0,
+		laststateno = nil,
+		laststatetime = nil,
+		nohitinstance = nil,
+		projsource = {},
+		starttick = roundTime(),
+		elapsedtime = 0,
+		runValid = false,
+		-- Whether any lesson is var-gated, so the list can't show before the fight.
+		varGated = false,
+		-- System lessons this character is admitted to, then its own (fresh copies).
+		lessons = dojo.f_lessonsFor(start.f_getCharData(start.p[1].t_selected[1].ref)),
+		bgelemdata = {vertical = {}, horizontal = {}},
+		displaytimers = {
+			totaltimer = opts.TotalTimer ~= false,
+			lessontimer = opts[dojo.profile.timerKey] ~= false,
+		},
+	}
+	dojo.data = d
+	-- Step background sprite sizes, for measuring horizontal rows.
+	for _, v in ipairs({'vertical', 'horizontal'}) do
+		for _, k in ipairs({'currentstep', 'upcomingstep', 'completedstep'}) do
+			local bg = dojo.ui[k][v].bg
+			d.bgelemdata[v][k .. '_bgsize'] = animGetSpriteInfo(f_anim(bg))
+			if v == 'horizontal' then
+				d.bgelemdata[v][k .. '_bgtailwidth'] = animGetSpriteInfo(f_anim(bg.tail))
+				d.bgelemdata[v][k .. '_bgheadwidth'] = animGetSpriteInfo(f_anim(bg.head))
+			end
+		end
+	end
+	-- Drop lessons whose showforvarvalpairs P1 doesn't meet.
+	for i = #d.lessons, 1, -1 do
+		local l = d.lessons[i]
+		if l.showforvar[1] ~= nil then
+			d.varGated = true
+			player(1)
+			local met = 0
+			for ii = 1, #l.showforvar do
+				for iii = 1, #l.showforval[ii] do
+					if var(l.showforvar[ii]) == l.showforval[ii][iii] then
+						met = met + 1
+					end
+				end
+			end
+			if met ~= #l.showforvar then
+				table.remove(d.lessons, i)
+			end
+		end
+	end
+	for _, l in ipairs(d.lessons) do
+		for _, step in ipairs(l.steps) do
+			f_layoutGlyphs(step)
+		end
+	end
+	-- Banner and fade countdowns; allclear is the All Clear banner's length.
+	dojo.draw = {
+		success = 0,
+		fade = 0,
+		fadein = 0,
+		fadeout = 0,
+		fadetriggered = false,
+		allclear = math.max(animGetLength(f_anim(dojo.ui.allclear.front)), animGetLength(f_anim(dojo.ui.allclear.bg)), dojo.ui.allclear.text.displaytime),
+	}
+
+	-- One item list backs the match-load list and the pause Lesson List.
+	dojo.selectFilter = 'all'
+	-- The engine builds one pause menu per [<Gamemode> Pause Menu] section.
+	local p = dojo.profile
+	p.rootNode = type(menu) == 'table' and menu[p.gamemode] or nil
+	local sub = nil
+	local stack = {p.rootNode}
+	while #stack > 0 do
+		local node = table.remove(stack)
+		if type(node) == 'table' and type(node.submenu) == 'table' then
+			if type(node.submenu.tutoriallist) == 'table' and type(node.submenu.tutoriallist.items) == 'table' then
+				sub = node.submenu.tutoriallist
+				break
+			end
+			for _, child in pairs(node.submenu) do
+				stack[#stack + 1] = child
+			end
+		end
+	end
+	p.listNode = sub
+	if sub ~= nil then
+		-- Remember what the section itself declared, so round start can put it all back.
+		if p.listTail == nil then
+			p.listTail = sub.items
+		end
+		if p.listLoop == nil then
+			p.listLoop = sub.loop
+		end
+		sub.items = dojo.f_buildSelectItems()
+		sub.item = dojo.f_firstUncleared(sub.items)
+		sub.first = 1
+		-- The Lesson List runs our select loop in place of its own.
+		sub.loop = function()
+			dojo.f_selectLoop(sub, false)
+		end
+	end
+	if p.rootNode ~= nil and p.rootItems == nil then
+		p.rootItems = p.rootNode.items
+	end
+	dojo.select = {
+		items = sub ~= nil and sub.items or dojo.f_buildSelectItems(),
+		item = 1,
+		first = 1,
+		open = false,
+	}
+	dojo.select.item = dojo.f_firstUncleared(dojo.select.items)
+end
+
+-- Start the current lesson (life, dummy, scripts, pages); true when its pages opened.
+local function f_beginLesson()
+	local d = dojo.data
+	local index = d.currentlesson
+	local lesson = d.lessons[index]
+	-- A demo waits for both characters to stand, or demoSettleMax frames.
+	local dm = dojo.demo
+	if dm ~= nil and dm.phase == 'waiting' and dm.wait < dojo.demoSettleMax then
+		player(2)
+		local idle = stateNo() == 0
+		player(1)
+		if not (idle and stateNo() == 0) then
+			return false
+		end
+	end
+	-- Life: the lesson's p1life / p2life, else full.
+	player(2)
+	setAILevel(0)
+	for _, side in ipairs({{2, 'p2life'}, {1, 'p1life'}}) do
+		player(side[1])
+		local life = lesson ~= nil and lesson[side[2]] or 0
+		if life > 0 then
+			mapSet('_iksys_dojoSetLife', life)
+			setLife(life)
+		elseif lesson == nil or map('_iksys_dojoSetLife') < lifeMax() then
+			mapSet('_iksys_dojoSetLife', lifeMax())
+			setLife(lifeMax())
+		end
+	end
+	player(2)
+	mapSet('_iksys_dojoDummyControl', 0)
+	if not d.allclear and not lesson.active then
+		local mode = dojo.t_dummyMode[lesson.dummymode]
+		if mode ~= nil then
+			mapSet('_iksys_dojoDummyMode', mode)
+		end
+		mapSet('_iksys_dojoGuardMode', dojo.t_guardMode[lesson.guardmode] or 0)
+		local jam = dojo.t_buttonJam[lesson.buttonjam]
+		if jam ~= nil then
+			mapSet('_iksys_dojoButtonJam', jam)
+		end
+		-- Fresh timers, so the dummy's actions run the same every time.
+		local jamDelay = lesson.buttondelay or (dojo.t_jumpModes[lesson.dummymode] and dojo.buttonJamAirDelayDefault or dojo.buttonJamDelayDefault)
+		mapSet('_iksys_dojoButtonJamInterval', jamDelay)
+		mapSet('_iksys_dojoButtonJamDelay', jamDelay)
+		mapSet('_iksys_dojoAirJamState', 0)
+		-- Frames the dummy stays on the ground between jumps in the jump dummy modes.
+		mapSet('_iksys_dojoJumpInterval', lesson.jumpdelay or dojo.jumpDelayDefault)
+		mapSet('_iksys_dojoJumpDelay', 0)
+		mapSet('_iksys_dojoJumpHold', 0)
+		-- Acting dummies walk back to their dummypos distance first.
+		local acts = dojo.t_jumpModes[lesson.dummymode] or (lesson.buttonjam ~= nil and lesson.buttonjam ~= 'none')
+		mapSet('_iksys_dojoDistance', acts and (dojo.t_dummyDistance[lesson.dummypos] or 0) or 0)
+		mapSet('_iksys_dojoDirection', 0)
+		lesson.active = true
+	end
+	player(1)
+	d.active = true
+	-- Demonstrations-only: whether the pair have moved since the lesson was entered.
+	d.demoOnlyPlayed = dojo.demo ~= nil
+	if dojo.demoOnly and dojo.demo == nil then
+		-- Demonstrations-only: the pair wait where the fade put them; the demo sets the lesson up again.
+		dojo.f_dummyIdle(true)
+		lesson.active = false
+	else
+		dojo.f_stopScript(2)
+		if dojo.rec ~= nil and dojo.rec.pn == 2 then
+			-- A dummy take: the author drives the dummy, so no script or moves of its own.
+			dojo.f_dummyIdle()
+		elseif lesson ~= nil and lesson.dummyscript ~= '' then
+			if lesson.dummyframes == nil then
+				local frames, why = dojo.f_parseScript(lesson.dummyscript)
+				if frames == nil then
+					print('Dojo: "' .. lesson.name .. '" has an unreadable dummyscript (' .. why .. ').')
+					lesson.dummyscript = ''
+				end
+				lesson.dummyframes = frames
+			end
+			if lesson.dummyframes ~= nil then
+				dojo.f_dummyIdle()
+				-- A looping script with a dummypos distance acts from that distance.
+				local distance = lesson.dummyscriptloop and dojo.t_dummyDistance[lesson.dummypos] or nil
+				dojo.f_startScript(2, lesson.dummyframes, lesson.dummyscriptloop, lesson.dummyscriptdelay, distance)
+			end
+		end
+	end
+	-- A waiting demo's script starts on this frame too, so the two always line up.
+	dm = dojo.demo
+	if dm ~= nil and dm.phase == 'waiting' then
+		dojo.f_startScript(1, d.lessons[dm.lesson].demoframes, false, 0)
+		dm.phase = 'playing'
+	end
+	-- A new lesson shows its pages first (not in a speedrun or demo); nothing else shows until they close.
+	return lesson ~= nil and not lesson.pagesSeen and not dojo.f_speedrunEnabled() and dojo.demo == nil
+		and dojo.f_openPages(index)
+end
+
+-- Draw the HUD around lesson ct's steps; a demo hides the counter, clocks and reset reminder.
+local function f_drawHUD(ct)
+	local d, ui = dojo.data, dojo.ui
+	local lesson = d.lessons[ct]
+	local demoHud = dojo.demo ~= nil
+	if not demoHud then
+		f_drawText(ui.counter, (ui.counter.text:gsub('%%s', tostring(ct)):gsub('%%t', tostring(#d.lessons))))
+	end
+	if (lesson.reps or 1) > 1 then
+		local rep = ui.repcounter
+		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(lesson.repsdone or 0)):gsub('%%t', tostring(lesson.reps))),
+			rep.pos[1], rep.pos[2])
+	end
+	local dm, dp = ui.demo, ui.demoprompt
+	if dojo.rec ~= nil then
+		local who = dojo.rec.pn == 2 and 'REC DUMMY' or 'REC'
+		local label = dojo.rec.phase == 'recording' and (who .. ' ' .. #dojo.rec.frames) or (who .. ' - waiting for input (pause to stop)')
+		f_drawText(dm.text, label, dm.pos[1], dm.pos[2])
+	elseif dojo.demo ~= nil then
+		f_drawAnim(dm.bg, dm.pos[1], dm.pos[2])
+		f_drawText(dm.text, dm.text.text, dm.pos[1], dm.pos[2])
+		if dojo.demoOnly then
+			local dop = ui.demoonlyprompt
+			f_drawText(dop.text, ct >= #d.lessons and dop.text.last or dop.text.text, dop.pos[1], dop.pos[2])
+		end
+	elseif lesson.demoscript ~= '' and (lesson.demoafter or 0) > 0 and (lesson.fails or 0) >= lesson.demoafter then
+		-- "Watch the demo" is put in front of the player after lesson.demoafter failures.
+		f_drawText(dp.text, dp.text.text, dp.pos[1], dp.pos[2])
+	end
+	local hint = ui.hint
+	if lesson.hint ~= '' and dojo.demo == nil and f_bool(dojo.profile.opts.Hints, true) and (lesson.fails or 0) >= (lesson.hintafter or 0) then
+		f_drawAnim(hint.bg, hint.pos[1], hint.pos[2])
+		f_drawText(hint.text, (hint.text.text:gsub('%%s', (lesson.hint:gsub('%%', '%%%%')))), hint.pos[1], hint.pos[2], 'wrap')
+	end
+	-- The run's clock and this lesson's.
+	if d.displaytimers.totaltimer then
+		d.elapsedtime = roundTime() - d.starttick
+		if not demoHud then
+			f_drawText(ui.totaltimer, (ui.totaltimer.text:gsub('%%s', f_clock(d.elapsedtime))))
+		end
+	end
+	if d.displaytimers.lessontimer then
+		lesson.elapsedtime = roundTime() - lesson.starttick
+		if not demoHud then
+			f_drawText(ui.currenttimer, (ui.currenttimer.text:gsub('%%s', f_clock(lesson.elapsedtime))))
+		end
+	end
+	if ui.reset.enabled and not demoHud then
+		f_drawText(ui.reset.text, ui.reset.text.text)
+	end
+	-- The steps' background, then the lesson title on its own background.
+	local layout = ui.layout
+	local steps, title = ui.steps[layout], ui.title[layout]
+	f_drawAnim(steps.bg, steps.pos[1], steps.pos[2])
+	f_drawAnim(title.bg, title.pos[1], title.pos[2])
+	f_drawText(title.text, lesson.name, title.pos[1], title.pos[2])
+	f_drawAnim(title.front, title.pos[1], title.pos[2])
+	-- The textbox, when shown and the lesson has text for it.
+	if ui.textbox.visible == true and lesson.textbox ~= '' then
+		local tb = ui.textbox
+		f_drawRect(tb.overlay, tb.pos[1], tb.pos[2])
+		f_drawAnim(tb.bg, tb.pos[1], tb.pos[2])
+		f_drawText(tb.title, (tb.title.text:gsub('%%s', tostring(ct)):gsub('%%n', lesson.name)))
+		-- The text and portrait sit from the corner of the overlay's window.
+		local cx, cy = tb.pos[1] + tb.overlay.window[1], tb.pos[2] + tb.overlay.window[2]
+		local str = lesson.textbox
+		f_drawText(tb.text, string.format(str, main.f_countSubstring(str, '_')),
+			math.floor(cx + tb.text.window[1] + tb.text.offset[1]),
+			math.floor(cy + tb.text.window[2] + tb.text.offset[2]), 'exact')
+		-- Portrait: P1's sprite (char) or Dojo's (system); cleared at round start.
+		local por = tb.portrait
+		if por.AnimData == nil then
+			if por.source == 'char' then
+				local art = f_charArt(dojo.p1selref)
+				if art ~= nil then
+					f_anim(por, art.sff, art.anims)
+				end
+			elseif por.source == 'system' then
+				f_anim(por)
+			end
+		end
+		if por.AnimData ~= nil then
+			f_drawAnim(por, cx, cy)
+		end
+		f_drawAnim(tb.front, tb.pos[1], tb.pos[2])
+	end
+end
+
+-- Draw lesson ct's steps (cts current) in the layout in force, each in its own state's look.
+local function f_drawSteps(ct, cts)
+	local d, ui = dojo.data, dojo.ui
+	local lesson = d.lessons[ct]
+	local layout = ui.layout
+	local steps = ui.steps[layout]
+	-- The textbox, when it shows, takes room from the steps' window.
+	local window = steps.window.withouttextbox
+	if ui.textbox.visible == true and lesson.textbox ~= '' then
+		window = steps.window.withtextbox
+	end
+	local windowXrange, windowYrange = window[3] - window[1], window[4] - window[2]
+	local startonstep, drawtothisstep = 1, #lesson.steps
+	-- Vertical decides scrolling up front; horizontal while measuring glyphs.
+	if #lesson.steps * steps.spacing[2] > windowYrange and layout == "vertical" then
+		startonstep = math.max(cts - 2, 1)
+		if (drawtothisstep - startonstep) * steps.spacing[2] > windowYrange then
+			drawtothisstep = math.min(startonstep + math.floor(windowYrange / steps.spacing[2]), #lesson.steps)
+		end
+	end
+	local accwidth, addrow = 0, 0
+	for i = startonstep, drawtothisstep, 1 do
+		local tempoffset = {steps.spacing[1] * (i - startonstep), steps.spacing[2] * (i - startonstep)}
+		local sub = (i < cts and 'completed') or (i == cts and 'current') or 'upcoming'
+		local glyphline = lesson.steps[i].glyphline[layout]
+		local bgcomponentposX = 0
+		-- Horizontal: where the step's glyphs start, running left to right.
+		local glyphx = 0
+		if layout == "vertical" then
+			-- A fixed-width bg with the step's text and glyphs over it.
+			local stepbg = ui[sub .. 'step'].vertical.bg
+			f_drawAnim(stepbg, steps.pos[1] + tempoffset[1], steps.pos[2] + tempoffset[2], stepbg.palfx)
+			f_drawText(ui[sub .. 'step'].vertical.text, lesson.steps[i].text,
+				steps.pos[1] + tempoffset[1], steps.pos[2] + tempoffset[2])
+		else
+			-- Glyphs only, on a body stretched to fit them between a tail and a head.
+			local bgsize = {0, 0}
+			local bgtailwidth = 0
+			local bgheadwidth = 0
+			local hbg = ui[sub .. 'step'].horizontal.bg
+			local info = d.bgelemdata.horizontal
+			-- Budget head and tail at their drawn scale, not raw sprite size.
+			if info[sub .. 'step_bgtailwidth'] ~= nil then bgtailwidth = math.floor(info[sub .. 'step_bgtailwidth'].Size[1] * hbg.tail.scale[1]) end
+			if info[sub .. 'step_bgheadwidth'] ~= nil then bgheadwidth = math.floor(info[sub .. 'step_bgheadwidth'].Size[1] * hbg.head.scale[1]) end
+			if info[sub .. 'step_bgsize'] ~= nil then bgsize = info[sub .. 'step_bgsize'].Size end
+			local totalglyphlength = glyphline.lengthOffset[#glyphline.lengthOffset]
+			local padding = steps.padding
+			local spacing = steps.spacing[1]
+			local tempwidth = spacing + bgtailwidth + padding + totalglyphlength + padding + bgheadwidth + accwidth
+			-- Only wrap when the row already has something on it.
+			if accwidth > 0 and tempwidth - spacing > windowXrange then
+				accwidth = 0
+				addrow = addrow + 1
+			end
+			tempoffset[2] = steps.spacing[2] * addrow
+			-- Rows start at steps.pos; glyphs.offset is applied once, where glyphs draw.
+			local rowy = steps.pos[2] + tempoffset[2]
+			if accwidth == 0 then
+				bgcomponentposX = steps.pos[1]
+			else
+				bgcomponentposX = accwidth + spacing
+			end
+			-- Tail, body, head: only the body stretches, on x.
+			if menu.itemname ~= 'commandlist' then
+				f_drawAnim(hbg.tail, bgcomponentposX, rowy, hbg.palfx)
+			end
+			bgcomponentposX = bgcomponentposX + bgtailwidth
+			-- Glyphs run left to right from the body's left padding.
+			glyphx = bgcomponentposX + padding
+			local bgstretch = hbg.scale[1]
+			if bgsize[1] > 0 then bgstretch = (padding + totalglyphlength + padding) / bgsize[1] end
+			f_drawAnim(hbg, bgcomponentposX, rowy, hbg.palfx, bgstretch)
+			bgcomponentposX = bgcomponentposX + (totalglyphlength + 2 * padding)
+			f_drawAnim(hbg.head, bgcomponentposX + glyphline.alignOffset[1], rowy, hbg.palfx)
+		end
+		local glyphpalfx = ui[sub .. 'step'][layout].glyphs.palfx
+		local glyphs = ui.glyphs[layout]
+		local gy = steps.pos[2] + glyphs.offset[2] + tempoffset[2]
+		for m = 1, #glyphline.glyph, 1 do
+			-- One anim per glyph per step category, so palfx doesn't bleed; non-glyph tags have none.
+			local g = f_glyphAnim(sub, glyphline.glyph[m])
+			if g ~= nil then
+				local gx
+				if layout == 'vertical' then
+					gx = math.floor(steps.pos[1] + glyphs.offset[1] + glyphline.alignOffset[m] + glyphline.lengthOffset[m])
+				else
+					gx = glyphx + (m > 1 and glyphline.lengthOffset[m - 1] or 0)
+				end
+				animReset(g)
+				animSetPalFX(g, {
+					time = 1,
+					add = glyphpalfx.add,
+					mul = glyphpalfx.mul,
+					sinadd = glyphpalfx.sinadd,
+					invertall = glyphpalfx.invertall,
+					color = glyphpalfx.color
+				})
+				animSetLocalcoord(g, dojo.vislcx, dojo.mtlcy)
+				animSetPos(g, gx, gy)
+				animSetScale(g, glyphline.scale[m][1], glyphline.scale[m][2])
+				animSetLayerno(g, f_clampLayerno(glyphs.layerno))
+				animUpdate(g)
+				if menu.itemname ~= 'commandlist' then
+					animDraw(g)
+				end
+			end
+		end
+		accwidth = bgcomponentposX
+	end
+end
+
+-- One frame of the Success or All Clear banner for lesson index; the next lesson starts when it ends.
+local function f_drawSuccess(which, index)
+	local d = dojo.data
+	player(2)
+	mapSet('_iksys_dojoDummyMode', 0)
+	mapSet('_iksys_dojoGuardMode', 0)
+	mapSet('_iksys_dojoButtonJam', 0)
+	mapSet('_iksys_dojoDistance', 0)
+	mapSet('_iksys_dojoDirection', 0)
+	player(1)
+	local banner = dojo.ui[which]
+	if not d.lessons[index].complete or (which == 'allclear' and not d.allclear) then
+		sndPlay(dojoSnd, banner.snd[1], banner.snd[2])
+	end
+	-- The banner text is centred on its element's pos rather than its own offset.
+	f_drawAnim(banner.bg, banner.pos[1], banner.pos[2])
+	f_drawText(banner.text, banner.text.text, banner.pos[1], banner.pos[2], 'exact')
+	f_drawAnim(banner.front, banner.pos[1], banner.pos[2])
+	dojo.draw[which] = dojo.draw[which] - 1
+	d.lessons[index].complete = true
+	-- Release only when the banner ends, or the next lesson's dummy settings get wiped.
+	if dojo.draw[which] <= 0 then
+		d.lessons[index].active = false
+		d.active = false
+	end
+	if not d.autoadvance then
+		d.lessons[index].starttick = roundTime()
+	end
+	if index ~= #d.lessons then
+		d.lessons[index + 1].starttick = roundTime()
+	end
+end
+
+-- Start the fade that puts the pair in place for the lesson.
+function dojo.f_startFade()
+	dojo.draw.fadein = dojo.ui.fadein.time
+	dojo.draw.fadeout = dojo.ui.fadeout.time
+	dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
+end
+
+-- One frame of the fade: place camera and pair (dummypos, playerpos, offsets), fade out, then in.
+local function f_fade()
+	local l = dojo.data.lessons[dojo.data.currentlesson]
+	local lcx = stageVar("stageinfo.localcoord.x")
+	local unit = lcx / 320
+	local dummyposx = stageVar("playerinfo.p2startx") / unit
+	local dummyposy = stageVar("playerinfo.p2starty") / unit
+	local playerposx = stageVar("playerinfo.p1startx") / unit
+	local playerposy = stageVar("playerinfo.p1starty") / unit
+	local cameraPosX = 0
+	local dp, pp = l.dummypos, l.playerpos
+	if dp == 'left-corner' or pp == 'left-corner' or dp == 'right-corner' or pp == 'right-corner' then
+		-- side: -1 left wall, 1 right; the other stands gap units towards the middle.
+		local side = (dp == 'left-corner' or pp == 'left-corner') and -1 or 1
+		local corner = side < 0 and 'left-corner' or 'right-corner'
+		cameraPosX = stageVar(side < 0 and "camera.boundleft" or "camera.boundright") / unit
+		local posx = side * (lcx / 2 - stageVar(side < 0 and "bound.screenleft" or "bound.screenright")) / unit
+		local gap = ((dp == 'close' or pp == 'close') and 10) or ((dp == 'far' or pp == 'far') and 260) or 130
+		local oppx = posx - side * gap
+		if dp == corner then
+			dummyposx, playerposx = posx, oppx
+		else
+			playerposx, dummyposx = posx, oppx
+		end
+	elseif dp == 'close' or pp == 'close' then
+		dummyposx, playerposx = 5, -5
+	elseif dp == 'medium' or pp == 'medium' then
+		dummyposx, playerposx = 65, -65
+	elseif dp == 'far' or pp == 'far' then
+		dummyposx, playerposx = 130, -130
+	end
+	mapSet('_iksys_dojoCameraPosX', cameraPosX)
+	mapSet('_iksys_dojoDummyPosX', dummyposx + (l.dummyposoffset[1] or 0))
+	mapSet('_iksys_dojoDummyPosY', dummyposy + (l.dummyposoffset[2] or 0))
+	mapSet('_iksys_dojoPlayerPosX', playerposx + (l.playerposoffset[1] or 0))
+	mapSet('_iksys_dojoPlayerPosY', playerposy + (l.playerposoffset[2] or 0))
+	if dojo.draw.fadeout > 0 then
+		if not fadeActive() then
+			local f = dojo.ui.fadeout
+			fadeOutInit(fadeNew({time = dojo.draw.fadeout, color = {f.col[1], f.col[2], f.col[3]}, anim = f.anim}))
+		end
+		dojo.draw.fadeout = dojo.draw.fadeout - 1
+	elseif dojo.draw.fadein > 0 then
+		if not fadeActive() then
+			mapSet('_iksys_dojoReposition', 1)
+			local f = dojo.ui.fadein
+			fadeInInit(fadeNew({time = dojo.draw.fadein, color = {f.col[1], f.col[2], f.col[3]}, anim = f.anim}))
+		end
+		dojo.draw.fadein = dojo.draw.fadein - 1
+	end
+	dojo.draw.fade = dojo.draw.fade - 1
+	if dojo.draw.fade == 0 then
+		mapSet('_iksys_dojoCameraReset', 1)
+	end
+end
+
+-- Restart lesson index from step one; failed counts toward hintafter and demoafter (not in a demo).
+function dojo.f_restartAttempt(index, failed)
+	local d = dojo.data
+	local lesson = d.lessons[index]
+	if failed and dojo.demo == nil and not dojo.demoOnly then
+		lesson.fails = (lesson.fails or 0) + 1
+	end
+	d.nohitinstance = d.stateinstance
+	d.currentlessonstep, d.currentlessonmicrostep = 1, 1
+	for _, s in ipairs(lesson.steps) do
+		for k = 1, s.numofmicrosteps do
+			s.stephitscount[k] = 0
+			s.comboCountonstep[k] = 0
+		end
+	end
+	d.comboCounter = 0
+	d.validfortickcount, d.windowExpired = 0, false
+	d.stringUnit = nil
+end
+
+-- Lesson ct passed: count the rep, then record the clear, start the banner and advance if set.
+local function f_passLesson(ct)
+	local d = dojo.data
+	local lesson = d.lessons[ct]
+	-- Demonstrations-only records its own clears (f_demoTick).
+	local watching = dojo.demo ~= nil or dojo.demoOnly
+	if not watching then
+		lesson.repsdone = (lesson.repsdone or 0) + 1
+	end
+	if watching or lesson.repsdone < (lesson.reps or 1) then
+		dojo.f_restartAttempt(ct)
+		-- Keep the finishing combo's count so its next frame isn't a fresh hit.
+		d.comboCounter = comboCount()
+		return
+	end
+	lesson.repsdone = 0
+	dojo.f_stopScript(2)
+	-- A take that clears the lesson ends here; one not yet recording holds nothing.
+	if dojo.rec ~= nil and dojo.rec.phase == 'recording' then
+		dojo.f_finishRecording(false)
+	end
+	dojo.f_markCleared(lesson, roundTime() - lesson.starttick)
+	dojo.selectDirty = true
+	-- The banner is for this lesson, though ct moves on next frame.
+	d.successlesson = ct
+	if d.autoadvance then
+		d.currentlesson = ct + 1
+		-- Advancing is entering the next lesson, as f_gotoLesson does: reps start over, pages show again.
+		local nextLesson = d.lessons[ct + 1]
+		if nextLesson ~= nil then
+			nextLesson.repsdone = 0
+			nextLesson.pagesSeen = false
+		end
+	end
+	-- Spend the state in force, so a no-hit first step needs a new entry.
+	d.nohitinstance = d.stateinstance
+	d.currentlessonstep = 1
+	d.comboCounter = 0
+	if ct < #d.lessons or (not d.autoadvance and ct == #d.lessons) then
+		local s = dojo.ui.success
+		if s.front.displaytime == -1 and s.bg.displaytime == -1 then
+			dojo.draw.success = math.max(animGetLength(f_anim(s.front)), animGetLength(f_anim(s.bg)), s.text.displaytime)
+		else
+			dojo.draw.success = math.max(s.front.displaytime, s.bg.displaytime, s.text.displaytime)
+		end
+		if dojo.ui.resetonsuccess == true then
+			dojo.f_startFade()
+		end
+	end
+	-- No banner: release the lesson start here (the last lesson's is All Clear's).
+	if dojo.draw.success == 0 and d.currentlesson <= #d.lessons then
+		lesson.active = false
+		d.active = false
+	end
+end
+
+-- Whether the dummy's state is in the microstep's p2stateno (any when none listed).
+local function f_p2StateOk(step, mi)
+	local want = step.p2stateno[mi]
+	if want == nil or #want == 0 then
+		return true
+	end
+	local p2 = dojo.data.ev ~= nil and dojo.data.ev.p2State or nil
+	for _, s in ipairs(want) do
+		if s == p2 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Per-frame bookkeeping with P1 in force: count state entries and stamp this frame's events.
+local function f_trackEvents()
+	local d = dojo.data
+	local sn, st = stateNo(), time()
+	local newinstance = sn ~= d.laststateno or (d.laststatetime ~= nil and st < d.laststatetime)
+	if newinstance then
+		d.stateinstance = d.stateinstance + 1
+	end
+	d.laststateno, d.laststatetime = sn, st
+	d.frame = (d.frame or 0) + 1
+	local ev = d.ev
+	if ev == nil then
+		ev = {}
+		d.ev = ev
+	end
+	local kind = dojo.t_guardStates[sn]
+	if kind ~= nil and newinstance and (sn == 150 or sn == 152 or sn == 154) then
+		ev.guardFrame, ev.guardKind = d.frame, kind
+	end
+	local mt = moveType()
+	if mt == 'H' and ev.lastMoveType ~= 'H' then
+		ev.hitFrame = d.frame
+	end
+	ev.lastMoveType = mt
+	local mg = moveGuarded()
+	if mg > 0 and ((ev.lastGuarded or 0) == 0 or mg < ev.lastGuarded) then
+		ev.guardedFrame = d.frame
+	end
+	ev.lastGuarded = mg
+	-- Ticks since P1's projectile was last blocked; -1 when the last contact wasn't a block.
+	local okp, pg = pcall(projGuardedTime, 0)
+	pg = okp and tonumber(pg) or -1
+	if pg >= 0 and ((ev.lastProjGuarded or -1) < 0 or pg < ev.lastProjGuarded) then
+		ev.projGuardedFrame = d.frame
+	end
+	ev.lastProjGuarded = pg
+	player(2)
+	local p2 = stateNo()
+	local p2t = time()
+	if p2 ~= ev.p2State or (ev.p2Time ~= nil and p2t < ev.p2Time) then
+		ev.p2Frame = d.frame
+	end
+	ev.p2State, ev.p2Time = p2, p2t
+	player(1)
+end
+
+-- Judge an event step (guard, isguarded, dummy state) on this frame's events; P1's pass only.
+local function f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
+	local d, ev = dojo.data, dojo.data.ev or {}
+	local step = d.lessons[ct].steps[cts]
+	local happened, failed = false, false
+	if step.guard[ctms] ~= nil then
+		local want = step.guard[ctms]
+		happened = ev.guardFrame == d.frame and (want == 'any' or want == ev.guardKind)
+		failed = not happened and ev.hitFrame == d.frame
+	elseif step.isguarded[ctms] then
+		if step.projid[ctms] ~= nil and #step.projid[ctms] > 0 then
+			-- A projectile block counts on one of the step's projids, fired from its states if it lists any.
+			if ev.projGuardedFrame == d.frame then
+				local want = step.stateno[ctms]
+				for _, id in ipairs(step.projid[ctms]) do
+					local ok, t = pcall(projGuardedTime, id)
+					if ok and tonumber(t) ~= nil and tonumber(t) >= 0 then
+						if want == nil or #want == 0 or statecheck then
+							happened = true
+						else
+							for _, s in ipairs(want) do
+								if d.projsource[id] == s then
+									happened = true
+									break
+								end
+							end
+						end
+						if happened then
+							break
+						end
+					end
+				end
+			end
+		else
+			happened = ev.guardedFrame == d.frame and statecheck and animcheck
+		end
+		-- Blockstring: each isguarded unit must land before the dummy leaves blockstun.
+		local ps, pm = nil, nil
+		if ctms > 1 then
+			ps, pm = step, ctms - 1
+		elseif cts > 1 then
+			ps = d.lessons[ct].steps[cts - 1]
+			pm = ps.numofmicrosteps
+		end
+		if not happened and ps ~= nil and ps.isguarded[pm] then
+			local unit = cts .. ':' .. ctms
+			if d.stringUnit ~= unit then
+				d.stringUnit, d.stringSeen = unit, false
+			end
+			if dojo.t_guardStates[ev.p2State] ~= nil then
+				d.stringSeen = true
+			else
+				failed = d.stringSeen
+			end
+		end
+	else
+		happened = ev.p2Frame == d.frame
+	end
+	if failed or (not happened and d.windowExpired) then
+		dojo.f_restartAttempt(ct, true)
+		return
+	end
+	if happened and f_p2StateOk(step, ctms) then
+		step.stephitscount[ctms] = (step.stephitscount[ctms] or 0) + 1
+		if step.stephitscount[ctms] >= math.max(step.hitcount[ctms] or 1, 1) then
+			-- Past the microstep, and past the step, and the lesson, when it was the last.
+			step.stephitscount[ctms] = 0
+			d.stringUnit = nil
+			d.currentlessonmicrostep = ctms + 1
+			d.validfortickcount = step.validfortickcount[ctms] or 0
+			d.windowExpired = false
+			d.comboCounter = comboCount()
+			if d.currentlessonmicrostep > step.numofmicrosteps then
+				d.currentlessonmicrostep = 1
+				d.currentlessonstep = cts + 1
+				if d.currentlessonstep > #d.lessons[ct].steps then
+					f_passLesson(ct)
+				end
+			end
+		end
+	end
+end
+
+-- One judging pass over the current microstep for P1 (helper nil) or a helper: advance or lose.
+local function f_judge(helper, ct, cts, ctms)
+	local d = dojo.data
+	if ct > #d.lessons or dojo.draw.success ~= 0 or dojo.draw.fade ~= 0 or not d.active then
+		return
+	end
+	local step = d.lessons[ct].steps[cts]
+	if step.hitcount[ctms] == nil then
+		step.hitcount[ctms] = -1
+	end
+	-- What hit the dummy: a projectile (projid, anim) or a character (state, anim).
+	local projid, attackerstate, attackeranim = -1, nil, nil
+	player(2)
+	if getHitVar('frame') then
+		local attackerid = getHitVar('playerId')
+		projid = getHitVar('projid')
+		player(1)
+		if projid >= 0 then
+			-- Redirect to the owner first so numProjId asks the right character.
+			if playerId(attackerid) and numProjId(projid) > 0 then
+				attackeranim = projVar(projid, 0, 'anim')
+			end
+		elseif playerId(attackerid) then
+			attackerstate = stateNo()
+			attackeranim = anim()
+		end
+	end
+	player(1)
+	local newhit = comboCount() > d.comboCounter
+	-- One state entry satisfies one no-hit step, not one per frame.
+	local newstate = d.stateinstance ~= d.nohitinstance
+	local nohitok = step.hitcount[ctms] == 0 and newstate
+	local isprojstep = step.isproj[ctms] or step.projid[ctms] ~= nil
+	if helper ~= nil then
+		helperIndex(helper)
+	end
+	-- A projectile remembers the state it was fired from.
+	for i = 0, numProj() - 1 do
+		local ptime, pid = projVar(-1, i, 'time'), projVar(-1, i, 'projid')
+		if ptime ~= nil and pid ~= nil and ptime <= 1 then
+			d.projsource[pid] = stateNo()
+		end
+	end
+	-- stateno and animno: one of those listed, or any when none are.
+	local launchstate = projid >= 0 and d.projsource[projid] or nil
+	local want = step.stateno[ctms]
+	local statecheck = want == nil or #want == 0
+	for k = 1, want ~= nil and #want or 0 do
+		if stateNo() == want[k] or attackerstate == want[k] or launchstate == want[k] then
+			statecheck = true
+			break
+		end
+	end
+	local animcheck = true
+	if step.animno[ctms] ~= nil then
+		animcheck = false
+		local anims = step.animno[ctms]
+		for k = 1, #anims do
+			if anim() == anims[k] or attackeranim == anims[k] then
+				animcheck = true
+				break
+			end
+		end
+	end
+	-- The validfortickcount window counts down in P1's pass, not during (super)pauses.
+	if helper == nil and d.validfortickcount > 0 and not paused() and pauseTime() == 0 then
+		d.validfortickcount = d.validfortickcount - 1
+		if d.validfortickcount == 0 then
+			d.windowExpired = true
+		end
+	end
+	-- Event steps are judged on events, so combo-drop resets don't apply.
+	if step.guard[ctms] ~= nil or step.isguarded[ctms] or (step.p2stateno[ctms] ~= nil and #step.p2stateno[ctms] > 0
+		and #step.stateno == 0 and #step.animno == 0 and #step.projid == 0) then
+		if helper == nil then
+			f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
+		end
+		player(1)
+		return
+	end
+	local helpercheck, projcheck = false, false
+	if step.ishelper[ctms] and statecheck and animcheck then
+		-- Helper projectiles score on the root, so match them by projid.
+		helpercheck = ((moveHit() > 0 or projid >= 0) and newhit) or step.isthrow[ctms] or nohitok
+	end
+	if isprojstep then
+		local wantids = step.projid[ctms]
+		if step.hitcount[ctms] == 0 then
+			-- No-hit steps match on state alone; projid doesn't apply.
+			projcheck = statecheck and animcheck and newstate
+		elseif wantids == nil then
+			-- Legacy step with no projid: match stateno as before, but require a real hit.
+			projcheck = statecheck and animcheck and projid >= 0 and newhit
+		elseif helper == nil and projid >= 0 and newhit then
+			-- Match ProjIDs once per frame, in P1's pass, or a step advances twice.
+			for k = 1, #wantids do
+				if projid == wantids[k] then
+					-- statecheck separates moves sharing a ProjID; free when no stateno is set.
+					projcheck = statecheck and animcheck
+					break
+				end
+			end
+		end
+	end
+	local maincharcheck = statecheck and not isprojstep and not step.ishelper[ctms] and animcheck
+		and ((moveHit() > 0 and newhit) or step.isthrow[ctms] or nohitok)
+	-- validforvarvalpairs: each var, read through this pass, must hold its value.
+	local varsok = true
+	for i = 1, step.validforvar ~= nil and #step.validforvar or 0 do
+		varsok = varsok and var(step.validforvar[i]) == step.validforval[i]
+	end
+	if (maincharcheck or projcheck or helpercheck) and varsok and f_p2StateOk(step, ctms) then
+		if step.hitcount[ctms] >= 1 then
+			if step.stephitscount[ctms] == 0 then
+				step.comboCountonstep[ctms] = comboCount()
+			end
+			if comboCount() - step.stephitscount[ctms] == step.comboCountonstep[ctms] then
+				step.stephitscount[ctms] = step.stephitscount[ctms] + 1
+			end
+		elseif step.hitcount[ctms] == 0 then
+			step.stephitscount[ctms] = 0
+			-- Spend the entry that satisfied this no-hit step.
+			d.nohitinstance = d.stateinstance
+		end
+		if step.hitcount[ctms] == step.stephitscount[ctms] then
+			-- Passed when counterhit (if asked) landed and a multi-hit combo is exactly its hits long.
+			if (comboCount() > 0 and (step.iscounterhit[ctms] and moveCountered() > 0) or not step.iscounterhit[ctms]) or step.hitcount[ctms] == 0 then
+				if (step.hitcount[ctms] > 1 and comboCount() == step.stephitscount[ctms] + step.comboCountonstep[ctms] - 1) or step.hitcount[ctms] == 1 or step.hitcount[ctms] == 0 then
+					d.currentlessonmicrostep = ctms + 1
+					d.validfortickcount = step.validfortickcount[ctms] or 0
+					d.windowExpired = false
+					d.comboCounter = comboCount()
+				elseif ((comboCount() == 0 and step.hitcount[ctms] ~= 0) and d.validfortickcount == 0) or (d.validfortickcount > 0 and comboCount() > d.comboCounter) then
+					dojo.f_restartAttempt(ct, ((cts > 1 or ctms > 1) and d.comboCounter > 0) or step.stephitscount[ctms] > 0)
+				end
+			end
+			-- Past the last microstep: next step; past the last step: lesson passed.
+			if d.currentlessonmicrostep > step.numofmicrosteps then
+				d.currentlessonmicrostep = 1
+				d.currentlessonstep = cts + 1
+				if step.hitcount[ctms] ~= 0 and comboCount() == 0 and comboCount() == d.comboCounter then
+					d.comboCounter = d.comboCounter + 1
+				else
+					d.comboCounter = comboCount()
+				end
+				d.validfortickcount = step.validfortickcount[ctms] or 0
+				d.windowExpired = false
+				if d.currentlessonstep > #d.lessons[ct].steps then
+					f_passLesson(ct)
+				end
+			end
+		end
+	elseif ((comboCount() == 0 and step.hitcount[ctms] ~= 0) and d.validfortickcount == 0) or (d.validfortickcount > 0 and comboCount() > d.comboCounter)
+		or (d.windowExpired and d.validfortickcount == 0 and comboCount() == 0) then
+		-- Combo dropped, overran or window expired: progress made, or an expired window, loses the attempt.
+		local underway = ((cts > 1 or ctms > 1) and d.comboCounter > 0) or (step.stephitscount[ctms] or 0) > 0
+		if d.windowExpired and not underway then
+			dojo.f_restartAttempt(ct, true)
+		elseif (cts == 1 and ctms == 1) or d.validfortickcount > 0 or underway then
+			dojo.f_restartAttempt(ct, underway)
+		else
+			-- Hit step after non-hit steps: no combo to lose, so wait for the hit.
+			d.comboCounter = 0
+		end
+	end
+	player(1)
+end
+
+-- Start a fresh run from the first lesson with the total timer armed.
+function dojo.f_startSpeedrun()
+	if dojo.data == nil or #dojo.data.lessons == 0 then
+		return
+	end
+	dojo.f_gotoLesson(1, true, true)
+	dojo.data.runValid = true
+end
+
+-- Every frame of a Dojo match (hooked on each enabled profile's game mode).
+function dojo.f_matchLoop()
+	-- Lay the canvas out for the current aspect; no-op once settled.
+	dojo.f_syncAspect()
+	dojo.f_listClosedCheck()
+	-- Drop the shield once no demo runs and the press is released. Demonstrations-only keeps it all match,
+	-- the pages and list reading P1 through the watcher; with no watcher they need P1 back.
+	if dojo.shield ~= nil then
+		if paused() then
+			dojo.shield.released = false
+		end
+		if dojo.demo == nil and not dojo.f_shieldHeld() and (not dojo.demoOnly or (dojo.shield.watcher == nil
+			and (dojo.pages ~= nil or (dojo.select ~= nil and dojo.select.open)))) then
+			dojo.f_shieldOff()
+		end
+	end
+
+	if roundStart() then
+		dojo.f_cancelRecording()
+		dojo.f_endDemo(false)
+		dojo.f_stopScript(1)
+		dojo.f_stopScript(2)
+		dojo.data = nil
+		-- Empty the lesson list back to the items and loop the section declared.
+		local p = dojo.profile
+		if p.listNode ~= nil and p.listTail ~= nil then
+			p.listNode.items = p.listTail
+			p.listNode.item = 1
+			p.listNode.cursorPosY = 1
+			p.listNode.moveTxt = 0
+			p.listNode.loop = p.listLoop
+		end
+		if p.rootNode ~= nil and p.rootItems ~= nil then
+			p.rootNode.items = p.rootItems
+			p.rootNode.item = 1
+			p.rootNode.cursorPosY = 1
+			p.rootNode.moveTxt = 0
+		end
+		dojo.select = nil
+		dojo.pages = nil
+		dojo.selectDirty = false
+		dojo.p1selref = nil
+		-- The textbox portrait is P1's; the next round may have someone else.
+		dojo.ui.textbox.portrait.AnimData = nil
+		lessonsExist = dojo.f_lessonsFor(start.f_getCharData(start.p[1].t_selected[1].ref), true)
+		-- Demonstrations-only: shield P1 from the first frame. Characters that buffer commands
+		-- (sf3_ken) act on presses made while they had no control as soon as it comes back.
+		if dojo.demoOnly and lessonsExist then
+			dojo.f_shieldOn()
+		end
+	end
+	if dojo.p1selref == nil and start.p[1].t_selected[1].ref ~= nil then
+		dojo.p1selref = start.p[1].t_selected[1].ref
+	end
+	if roundState() ~= 2 then
+		return
+	end
+
+	if not lessonsExist then
+		-- No lessons for this character: an idle dummy, both at full life.
+		player(2)
+		setAILevel(0)
+		mapSet('_iksys_dojoSetLife', lifeMax())
+		player(1)
+		mapSet('_iksys_dojoDummyControl', 0)
+		mapSet('_iksys_dojoSetLife', lifeMax())
+		f_drawText(dojo.ui.counter, f_node(dojo.ui.counter, 'nodata').text)
+		return
+	end
+
+	local d = dojo.data
+	if d == nil then
+		-- First fight frame: build the match, restore the pre-fight pick, start a speedrun or open the list.
+		dojo.f_buildMatch()
+		dojo.f_resetPauseMenu()
+		d = dojo.data
+		-- The pick is found by name, since f_buildMatch may have dropped lessons.
+		local pickLost = false
+		if dojo.pendingLesson ~= nil then
+			pickLost = true
+			for i, l in ipairs(d.lessons) do
+				if l.name == dojo.pendingLesson then
+					d.currentlesson = i
+					pickLost = false
+					break
+				end
+			end
+			dojo.pendingLesson = nil
+		end
+		-- Arm both clocks before anything reads them.
+		dojo.f_armTimers(d.currentlesson, true)
+		-- Speedrun or list off goes straight in; otherwise ask, unless asked pre-fight.
+		local mode = dojo.ui.listdisplay
+		if dojo.f_speedrunEnabled() then
+			dojo.f_startSpeedrun()
+		elseif dojo.track == 'game' then
+			if pickLost then
+				dojo.f_openSelect()
+			end
+		elseif mode == 'start' or (mode == 'select' and (d.varGated or pickLost)) then
+			dojo.f_openSelect()
+		end
+		return
+	end
+
+	-- The select view, then the pages, own the frame while open.
+	if dojo.select ~= nil and dojo.select.open then
+		if not paused() then
+			dojo.f_selectLoop(dojo.select, true)
+		end
+		return
+	end
+	if dojo.pages ~= nil then
+		if not paused() then
+			dojo.f_pagesLoop()
+		end
+		return
+	end
+	-- Game Tutorial: a lesson needing another P1, dummy or stage ends the match for a relaunch.
+	if dojo.track == 'game' then
+		local l = d.lessons[d.currentlesson]
+		if dojo.relaunchLesson == nil and not paused() and dojo.draw.success == 0 and l ~= nil then
+			local p1, p2, stage = dojo.f_gameCast(l)
+			if p1 ~= dojo.gameP1 or p2 ~= dojo.gameP2 or stage ~= dojo.gameStage then
+				dojo.relaunchLesson = l.name
+				-- Demonstrations-only keeps P1 shielded while the match winds down, as f_gotoLesson does.
+				dojo.f_endDemo(false, dojo.demoOnly)
+				dojo.f_stopScript(1)
+				dojo.f_stopScript(2)
+				endMatch()
+				start.characterchange = true
+			end
+		end
+		if dojo.relaunchLesson ~= nil then
+			return
+		end
+	end
+	if dojo.demo ~= nil and not paused() then
+		dojo.f_demoTick()
+	end
+	-- Start the lesson once no fade runs; pages it opens own the frame.
+	if not d.active and dojo.draw.fade == 0 and f_beginLesson() then
+		return
+	end
+	d.wasPaused = paused()
+
+	-- The lesson, step and microstep this frame draws and judges.
+	local ct, cts, ctms = d.currentlesson, d.currentlessonstep, d.currentlessonmicrostep
+	if d.active and ct <= #d.lessons and dojo.draw.success == 0 then
+		f_drawHUD(ct)
+		f_drawSteps(ct, cts)
+	elseif d.active and ct > #d.lessons then
+		-- All clear: record the speedrun once, run the banner and show the stopped clocks.
+		if not d.allclear and dojo.f_speedrunEnabled() and d.runValid then
+			dojo.f_markCleared(nil, roundTime() - d.starttick)
+			d.runValid = false
+		end
+		if dojo.draw.allclear ~= 0 then
+			f_drawSuccess('allclear', ct - 1)
+		end
+		d.allclear = true
+		dojo.draw.success = 0
+		f_drawText(dojo.ui.counter, dojo.ui.counter.allclear.text)
+		if d.displaytimers.totaltimer then
+			f_drawText(dojo.ui.totaltimer, (dojo.ui.totaltimer.text:gsub('%%s', f_clock(d.elapsedtime))))
+		end
+		if d.displaytimers.lessontimer then
+			f_drawText(dojo.ui.currenttimer, (dojo.ui.currenttimer.text:gsub('%%s', f_clock(d.lessons[ct - 1].elapsedtime))))
+		end
+	end
+	-- Demonstrations-only: start the demo whenever a lesson is up without pages or demo.
+	if dojo.demoOnly and dojo.demo == nil and dojo.pages == nil and d.active and dojo.draw.success == 0
+		and dojo.draw.fade == 0 and d.lessons[ct] ~= nil and d.lessons[ct].demoscript ~= '' then
+		dojo.f_startDemo(ct, not d.demoOnlyPlayed)
+	end
+
+	-- Judge P1's pass, then banner/fade/reset, then each helper's pass unless P1's cleared the lesson.
+	player(1)
+	f_trackEvents()
+	f_judge(nil, ct, cts, ctms)
+	-- reset.buttonpress: keys joined by &, every one held.
+	local resetHeld = false
+	local combo = dojo.ui.reset.buttonpress
+	if combo and combo ~= '' then
+		for key in string.gmatch(combo, '[^&]+') do
+			resetHeld = inputTime(key) > 0
+			if not resetHeld then
+				break
+			end
+		end
+	end
+	if dojo.draw.success > 0 then
+		-- The banner is for the lesson that earned it, not whichever one ct has moved on to.
+		f_drawSuccess('success', d.successlesson or ct)
+	elseif d.wasPaused then
+		-- Hold the fade and reposition where they are while the pause menu is open.
+	elseif dojo.draw.fade > 0 and (dojo.ui.resetonsuccess == true or dojo.draw.fadetriggered) then
+		if dojo.draw.fade < dojo.draw.fadein + dojo.draw.fadeout then
+			f_fade()
+		else
+			-- A success fade starts once the dummy stands; its button jam waits out the fade.
+			player(2)
+			if stateNo() == 0 or dojo.draw.fadetriggered then
+				mapSet('_iksys_dojoButtonJamDelay', dojo.draw.fade)
+				f_fade()
+			end
+			player(1)
+		end
+	elseif resetHeld and dojo.draw.fade == 0 and dojo.ui.reset.enabled and d.currentlesson <= #d.lessons then
+		-- A reset restarts the attempt clock but not the run timer.
+		dojo.f_armTimers(d.currentlesson)
+		dojo.f_startFade()
+		dojo.draw.fadetriggered = true
+	elseif dojo.draw.fade == 0 then
+		dojo.draw.fadetriggered = false
+	end
+	if dojo.draw.success == 0 then
+		player(1)
+		for i = 1, numHelper() do
+			f_judge(i, ct, cts, ctms)
+		end
+	end
+	player(1)
+	if not paused() then
+		dojo.f_scriptTick()
+	end
+	dojo.f_recordTick()
+end
+
+--;========== Lesson select view ==========
+-- Two views of one list: the match-load list (dojo.select) and the pause Lesson List (listNode).
+
+-- Pause section for keys, sounds and value names: the profile's own, else (unless own) [Pause Menu].
+function dojo.f_pauseSec(own)
+	if motif.pause_menu == nil then
+		return nil
+	end
+	local sec = motif.pause_menu[dojo.profile.pauseSection]
+	if sec == nil and not own then
+		sec = motif.pause_menu.pause_menu
+	end
+	return sec
+end
+
+function dojo.f_speedrunEnabled()
+	return menu.tutorialspeedrun == 1 and not dojo.demoOnly
+end
+
+-- A list's filters: All, each chapter in first-seen order, then Other; no chapters means All only.
+local function f_filterOrder(arr)
+	local t, seen, other = {'all'}, {}, false
+	for _, l in ipairs(arr) do
+		if l.chapter == '' then
+			other = true
+		elseif not seen[l.chapter] then
+			seen[l.chapter] = true
+			t[#t + 1] = l.chapter
+		end
+	end
+	if other and #t > 1 then
+		t[#t + 1] = 'other'
+	end
+	return t
+end
+
+-- Gated file: locked until the file's previous lesson is cleared.
+function dojo.f_isLocked(index, arr, ref)
+	arr = arr or (dojo.data ~= nil and dojo.data.lessons or nil)
+	-- Demonstrations-only never locks: every lesson is open to be watched in any order.
+	if arr == nil or arr[index] == nil or not arr[index].gated or dojo.demoOnly then
+		return false
+	end
+	for i = index - 1, 1, -1 do
+		if arr[i].file == arr[index].file then
+			local rec = dojo.f_record(arr[i], false, ref)
+			return rec == nil or not rec.cleared
+		end
+	end
+	return false
+end
+
+local t_catDefault = {all = 'All', other = 'Other'}
+
+-- A list's rows (active filter's lessons, then the section tail unless withTail is false) and header.
+function dojo.f_buildSelectItems(arr, ref, withTail)
+	arr = arr or (dojo.data ~= nil and dojo.data.lessons or nil)
+	if arr == nil then
+		return {}
+	end
+	local order = f_filterOrder(arr)
+	-- A filter this list doesn't offer (another character's chapter) falls back to All.
+	local filter = 'all'
+	for _, f in ipairs(order) do
+		if f == dojo.selectFilter then
+			filter = f
+		end
+	end
+	dojo.selectFilter = filter
+	local sec = dojo.f_pauseSec(true)
+	local names = sec ~= nil and type(sec.menu) == 'table' and sec.menu.valuename or {}
+	local header = {cat = filter, entries = {}}
+	local items = {}
+	for _, f in ipairs(order) do
+		local n, done = 0, 0
+		for i, l in ipairs(arr) do
+			if f == 'all' or f == (l.chapter ~= '' and l.chapter or 'other') then
+				n = n + 1
+				local rec = dojo.f_record(l, false, ref)
+				if rec ~= nil and rec.cleared then
+					done = done + 1
+				end
+				if f == filter then
+					items[#items + 1] = {itemname = 'tutorialentry', paramname = 'tutorialentry', displayname = l.name,
+						selected = dojo.data ~= nil and i == dojo.data.currentlesson, lesson = i,
+						locked = dojo.f_isLocked(i, arr, ref)}
+				end
+			end
+		end
+		-- Filter name: menu.valuename.tutorialchapter_<id>, else All / Other / the chapter's name.
+		local label = names['tutorialchapter_' .. f] or t_catDefault[f] or dojo.chapterNames[f] or f
+		header.entries[#header.entries + 1] = {cat = f, label = label, value = done .. '/' .. n,
+			percent = n > 0 and math.floor(done * 100 / n) or 0}
+		if f == filter then
+			-- Laid out side by side the other filters are visible, so the arrows earn nothing.
+			if #order > 1 and dojo.ui.menu.headerdisplay ~= 'sidebyside' then
+				label = '< ' .. label .. ' >'
+			end
+			header.label = label
+		end
+	end
+	dojo.selectHeader = header
+	if withTail ~= false and dojo.profile.listTail ~= nil then
+		for _, item in ipairs(dojo.profile.listTail) do
+			items[#items + 1] = item
+		end
+	end
+	if #items == 0 then
+		items[1] = {itemname = 'back', paramname = 'back', displayname = 'Back', vardisplay = '', selected = false}
+	end
+	return items
+end
+
+-- Cursor starts on the first uncleared lesson.
+function dojo.f_firstUncleared(items, arr, ref)
+	arr = arr or (dojo.data ~= nil and dojo.data.lessons or {})
+	local first = nil
+	for i, v in ipairs(items) do
+		if v.lesson ~= nil then
+			if first == nil then
+				first = i
+			end
+			local rec = arr[v.lesson] ~= nil and dojo.f_record(arr[v.lesson], false, ref) or nil
+			if (rec == nil or not rec.cleared) and not v.locked then
+				return i
+			end
+		end
+	end
+	return first or 1
+end
+
+-- Rebuild both views' rows after progress changes; resetCursors moves both to the first uncleared.
+function dojo.f_refreshSelect(resetCursors)
+	if dojo.data == nil then
+		return
+	end
+	local items = dojo.f_buildSelectItems()
+	local views = {}
+	if dojo.profile.listNode ~= nil then views[#views + 1] = dojo.profile.listNode end
+	if dojo.select ~= nil then views[#views + 1] = dojo.select end
+	for _, node in ipairs(views) do
+		node.items = items
+		if resetCursors then
+			node.item = dojo.f_firstUncleared(items)
+			node.first = 1
+		elseif node.item > #items then
+			node.item = #items
+		end
+	end
+	dojo.selectDirty = false
+end
+
+-- Step through the filters; true if moved. In a match both views follow; node.list lists stand alone.
+local function f_cycleFilter(node, dir)
+	local order = f_filterOrder(node.list or dojo.data.lessons)
+	if #order < 2 then
+		return false
+	end
+	local idx = 1
+	for i, f in ipairs(order) do
+		if f == dojo.selectFilter then
+			idx = i
+		end
+	end
+	dojo.selectFilter = order[(idx - 1 + dir) % #order + 1]
+	if node.list == nil then
+		dojo.f_refreshSelect(true)
+	else
+		node.items = dojo.f_buildSelectItems(node.list, node.ref, false)
+		node.item = dojo.f_firstUncleared(node.items, node.list, node.ref)
+		node.first = 1
+	end
+	return true
+end
+
+-- Mark the Lesson List closed whenever it isn't the pause page on show, so it refocuses on reopen.
+function dojo.f_listClosedCheck()
+	local node = dojo.profile.listNode
+	if node ~= nil and (type(menu) ~= 'table' or menu.currentMenu == nil or menu.currentMenu[1] ~= node.loop) then
+		node.shown = false
+	end
+end
+
+-- Freeze both players while the view is up; dojo.zss releases it if not refreshed.
+function dojo.f_menuHold(on)
+	local v = 0
+	if on then
+		v = 10
+	end
+	player(2)
+	mapSet('_iksys_dojoMenuOpen', v)
+	player(1)
+	mapSet('_iksys_dojoMenuOpen', v)
+end
+
+-- Open the match-load list on the first uncleared lesson, players held.
+function dojo.f_openSelect()
+	if dojo.select == nil or dojo.data == nil or #dojo.data.lessons == 0 then
+		return
+	end
+	dojo.f_refreshSelect()
+	dojo.select.item = dojo.f_firstUncleared(dojo.select.items)
+	dojo.select.first = 1
+	dojo.select.openDelay = 10
+	local it = dojo.select.items[dojo.select.item]
+	if it ~= nil and it.lesson ~= nil then
+		dojo.data.currentlesson = it.lesson
+	end
+	dojo.select.open = true
+	dojo.f_menuHold(true)
+	local sec = dojo.f_pauseSec()
+	if sec ~= nil then
+		sndPlay(motif.Snd, sec.enter.snd[1], sec.enter.snd[2])
+	end
+end
+
+function dojo.f_armTimers(index, wholeRun)
+	if dojo.data == nil then
+		return
+	end
+	local now = roundTime()
+	if wholeRun then
+		dojo.data.starttick = now
+		dojo.data.elapsedtime = 0
+	end
+	if dojo.data.lessons[index] ~= nil then
+		dojo.data.lessons[index].starttick = now
+	end
+end
+
+--;---------- Drawing the list ----------
+-- A row or header's node: category state.key, generic state.key, category key, then generic key.
+local function f_style(base, cat, state, key)
+	local c = type(base[cat]) == 'table' and base[cat] or nil
+	if state ~= nil then
+		if c ~= nil and type(c[state]) == 'table' and type(c[state][key]) == 'table' then
+			return c[state][key]
+		end
+		if type(base[state]) == 'table' and type(base[state][key]) == 'table' then
+			return base[state][key]
+		end
+	end
+	if c ~= nil and type(c[key]) == 'table' then
+		return c[key]
+	end
+	return f_node(base, key)
+end
+
+-- A status mark or scroll arrow: its art if it names any, otherwise its .text.
+local function f_drawMark(node, x, y)
+	if (type(node.anim) == 'number' and node.anim >= 0) or (type(node.spr) == 'string' and node.spr ~= '')
+		or (type(node.spr) == 'table' and #node.spr > 0) then
+		f_drawAnim(node, x, y)
+	else
+		f_drawText(node, node.text, x, y)
+	end
+end
+
+function dojo.f_selectDraw(node)
+	-- Drawn pre-fight on the motif's aspect and in a match on the stage's.
+	dojo.f_syncAspect()
+	local m = dojo.ui.menu
+	local t = node.items
+	local visible = math.min(m.visibleitems, #t)
+	-- Keep the cursor inside the window, and the window inside the list.
+	node.first = node.first or 1
+	if node.item < node.first then
+		node.first = node.item
+	elseif node.item > node.first + visible - 1 then
+		node.first = node.item - visible + 1
+	end
+	node.first = math.max(1, math.min(node.first, #t - visible + 1))
+	-- Dim what's behind the menu; its window is in screen space.
+	f_drawRect(m.overlay, 0, 0)
+	f_drawAnim(m.bg, m.pos[1], m.pos[2])
+	f_drawText(m.title, m.title.text, m.pos[1], m.pos[2])
+	-- The filter banner stays above the list; side by side shows every filter, else only the active one.
+	local h = dojo.selectHeader
+	if h ~= nil then
+		local side = m.headerdisplay == 'sidebyside'
+		for k, e in ipairs(h.entries) do
+			if side or e.cat == h.cat then
+				local x, y = m.pos[1] + m.header.offset[1], m.pos[2] + m.header.offset[2]
+				local state, label = 'active', h.label
+				if side then
+					x, y = x + m.header.spacing[1] * (k - 1), y + m.header.spacing[2] * (k - 1)
+					state, label = e.cat == h.cat and 'active' or nil, e.label
+				end
+				f_drawAnim(f_style(m.header, e.cat, state, 'bg'), x, y)
+				f_drawText(f_style(m.header, e.cat, state, 'text'), label, x, y)
+				-- %s is the cleared tally (3/5), %p the percentage cleared.
+				local val = f_style(m.header, e.cat, state, 'value')
+				if val.text ~= '' then
+					f_drawText(val, (val.text:gsub('%%s', e.value):gsub('%%p', tostring(e.percent))), x, y)
+				end
+			end
+		end
+	end
+	local arr = node.list or (dojo.data ~= nil and dojo.data.lessons or nil)
+	for row = 0, visible - 1, 1 do
+		local i = node.first + row
+		local item = t[i]
+		if item == nil then
+			break
+		end
+		local x = m.pos[1] + m.spacing[1] * row
+		local y = m.pos[2] + m.spacing[2] * row
+		local active = i == node.item
+		-- A row wears its lesson's chapter look; the section's own items count as Other.
+		local lesson = item.lesson ~= nil and arr ~= nil and arr[item.lesson] or nil
+		local cat = lesson ~= nil and lesson.chapter ~= '' and lesson.chapter or 'other'
+		if active then
+			-- Under the row background, so a screenpack that draws art there still covers it.
+			f_drawRect(f_style(m.item, cat, 'active', 'overlay'), x, y)
+			f_drawAnim(f_style(m.item, cat, 'active', 'bg'), x, y)
+			f_drawAnim(m.cursor, x, y)
+		else
+			f_drawAnim(f_style(m.item, cat, nil, 'bg'), x, y)
+		end
+		local state = nil
+		if item.locked then
+			state = 'locked'
+		elseif item.selected then
+			state = 'selected'
+		elseif active then
+			state = 'active'
+		end
+		f_drawText(f_style(m.item, cat, state, 'text'), item.displayname, x, y)
+		if lesson ~= nil then
+			local rec = dojo.f_record(lesson, false, node.ref)
+			local cleared = rec ~= nil and rec.cleared
+			local st = cleared and m.status.cleared or m.status.uncleared
+			if item.locked then
+				st = m.status.locked
+			end
+			f_drawMark(st, x + m.status.offset[1], y + m.status.offset[2])
+			if cleared and rec.besttime ~= nil then
+				f_drawText(m.besttime, (m.besttime.text:gsub('%%s', f_clock(rec.besttime))), x, y)
+			end
+		end
+	end
+	if node.first > 1 then
+		f_drawMark(m.arrow.up, m.pos[1], m.pos[2])
+	end
+	if node.first + visible - 1 < #t then
+		f_drawMark(m.arrow.down, m.pos[1], m.pos[2])
+	end
+	f_drawAnim(m.front, m.pos[1], m.pos[2])
+end
+
+--;---------- Input ----------
+-- A fresh press of keys since name was last asked (autorepeat: every 6 frames after 20).
+-- Read from P1's own input, or through the watcher while P1 is shielded.
+local function f_pressed(node, name, keys, autorepeat)
+	local sh = dojo.shield
+	local held = 0
+	for _, k in ipairs(type(keys) == 'table' and keys or {keys}) do
+		local ok, t
+		if sh ~= nil and sh.watcher ~= nil then
+			ok, t = pcall(getInputTime, sh.watcher, k)
+		else
+			ok, t = pcall(inputTime, k)
+		end
+		if ok and type(t) == 'number' and t > held then
+			held = t
+		end
+	end
+	node.inputHeld = node.inputHeld or {}
+	local was = node.inputHeld[name] or 0
+	node.inputHeld[name] = held
+	return (held > 0 and was <= 0) or (autorepeat and held > 20 and (held - 20) % 6 == 0)
+end
+
+-- One frame of list input: cursor and filter steps, done, cancel (none standalone, which reads P1).
+local function f_listInput(node, sec, standalone)
+	local m, k = sec.menu, {}
+	if standalone then
+		player(1)
+	end
+	for _, name in ipairs({'next', 'previous', 'add', 'subtract', 'done', 'cancel'}) do
+		if not standalone then
+			k[name] = getInput(-1, m[name].key)
+		elseif name ~= 'cancel' then
+			k[name] = f_pressed(node, name, m[name].key, name ~= 'done')
+		end
+	end
+	local dir = k.next and 1 or (k.previous and -1 or 0)
+	local filter = k.add and 1 or (k.subtract and -1 or 0)
+	return dir, filter, k.done, not standalone and (esc() or k.cancel)
+end
+
+-- One frame of a list in a match: standalone is the match-load list, else the pause Lesson List.
+function dojo.f_selectLoop(node, standalone)
+	local sec = dojo.f_pauseSec()
+	if sec == nil or dojo.data == nil or node.items == nil then
+		return
+	end
+	if standalone then
+		dojo.f_menuHold(true)
+	else
+		hook.run("menu.menu.loop")
+	end
+	if dojo.selectDirty then
+		dojo.f_refreshSelect()
+	end
+	local t = node.items
+	if #t == 0 then
+		return
+	end
+	node.item = math.max(1, math.min(node.item, #t))
+	-- On opening, the Lesson List centres on the current lesson unless the filter hides it.
+	if not standalone and not node.shown then
+		node.shown = true
+		for i, item in ipairs(t) do
+			if item.lesson ~= nil and item.lesson == dojo.data.currentlesson then
+				local visible = math.max(1, math.min(dojo.ui.menu.visibleitems or 1, #t))
+				node.item = i
+				node.first = math.max(1, i - math.floor((visible - 1) / 2))
+				break
+			end
+		end
+	end
+	for _, item in ipairs(t) do
+		if item.lesson ~= nil then
+			item.selected = item.lesson == dojo.data.currentlesson
+		end
+	end
+	dojo.f_selectDraw(node)
+	local dir, filter, done, cancel = f_listInput(node, sec, standalone)
+	-- Draw during fades, but don't act on input until they finish.
+	if fadeActive() then
+		return
+	end
+	if not standalone and (not main.pauseMenuActive or menu.pauseExitDelay >= 0) then
+		return
+	end
+	if standalone and node.openDelay ~= nil and node.openDelay > 0 then
+		node.openDelay = node.openDelay - 1
+		return
+	end
+	-- Left and right change the chapter filter.
+	if filter ~= 0 and f_cycleFilter(node, filter) then
+		sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
+		return
+	end
+	-- Up and down move the cursor, wrapping round.
+	if dir ~= 0 and #t > 1 then
+		node.item = (node.item - 1 + dir) % #t + 1
+		sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
+	end
+	-- Cancel only applies in the pause menu; match-load exits by picking or Back.
+	if cancel then
+		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+		menu.currentMenu[1] = menu.currentMenu[2]
+		return
+	end
+	local it = t[node.item]
+	if it == nil or not done then
+		return
+	end
+	if it.locked then
+		-- Not open yet: the lesson before it in its file has to be cleared first.
+		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+	elseif it.lesson ~= nil then
+		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
+		dojo.f_gotoLesson(it.lesson, false, standalone)
+	elseif standalone then
+		-- Back or another tail item closes the match-load list; both clocks start again.
+		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+		node.open = false
+		dojo.f_menuHold(false)
+		dojo.f_armTimers(dojo.data.currentlesson, true)
+	else
+		sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+		menu.currentMenu[1] = menu.currentMenu[2]
+	end
+end
+
+--;---------- Before the fight ----------
+-- Cancelling the pre-fight list steps back to stage select, else P2's pick.
+function dojo.f_restoreSelect()
+	local snap = dojo.backToSelectSnap
+	dojo.backToSelectSnap = nil
+	if snap == nil or not dojo.f_inMode() then
+		return
+	end
+	local stageStep = main.stageMenu
+	-- Without stage select, back to P2's pick only if P2 was picked, not forced.
+	local p2Step = not stageStep and main.selectMenu[2] and main.forceChar[2] == nil and #snap[2].t_selected > 0
+	if not stageStep and not p2Step then
+		return
+	end
+	for side = 1, 2 do
+		local p, s = start.p[side], snap[side]
+		p.numChars = s.numChars
+		p.teamEnd = s.teamEnd
+		if side == 2 and p2Step then
+			p.selEnd = false
+			p.t_selected = {}
+			p.t_selTemp = {}
+			p.t_selCmd = {}
+			for _, v in ipairs(s.t_selCmd) do
+				table.insert(p.t_selCmd, {cmd = v.cmd, player = v.player, selectState = 0})
+			end
+		else
+			p.selEnd = s.selEnd
+			p.t_selected = s.t_selected
+			p.t_selTemp = s.t_selTemp
+			p.t_selCmd = s.t_selCmd
+		end
+	end
+end
+
+-- Out-of-match lesson list: returns the picked name or nil, and true when empty.
+function dojo.f_lessonListLoop(lessons, ref, sec)
+	dojo.selectFilter = 'all'
+	local node = {list = lessons, ref = ref, item = 1, first = 1}
+	node.items = dojo.f_buildSelectItems(node.list, node.ref, false)
+	if #node.items == 0 then
+		return nil, true
+	end
+	node.item = dojo.f_firstUncleared(node.items, node.list, node.ref)
+	-- Whatever the cursor rests on is the answer; cancel means no answer.
+	local picked = node.items[node.item].displayname
+	sndPlay(motif.Snd, sec.enter.snd[1], sec.enter.snd[2])
+	resetKey()
+	esc(false)
+	while true do
+		local dir, filter, done, cancel = f_listInput(node, sec, false)
+		if filter ~= 0 and f_cycleFilter(node, filter) then
+			sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
+		elseif dir ~= 0 and #node.items > 1 then
+			node.item = (node.item - 1 + dir) % #node.items + 1
+			sndPlay(motif.Snd, sec.cursor.move.snd[1], sec.cursor.move.snd[2])
+		end
+		local it = node.items[node.item]
+		if cancel then
+			esc(false)
+			sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+			picked = nil
+			break
+		elseif done and it ~= nil and it.locked then
+			sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+		elseif done then
+			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
+			if it ~= nil and it.lesson ~= nil then
+				picked = it.displayname
+			end
+			break
+		end
+		if it ~= nil and it.lesson ~= nil then
+			picked = it.displayname
+		end
+		clearColor(motif.selectbgdef.bgclearcolor[1], motif.selectbgdef.bgclearcolor[2], motif.selectbgdef.bgclearcolor[3])
+		bgDraw(motif.selectbgdef.BGDef, 0)
+		dojo.f_selectDraw(node)
+		bgDraw(motif.selectbgdef.BGDef, 1)
+		main.f_preloadTick(2)
+		refresh()
+	end
+	resetKey()
+	return picked
+end
+
+function dojo.f_preFightMenu()
+	-- The Game Tutorial picks its lesson in gametutorial.lua.
+	if not dojo.f_inMode() or dojo.track == 'game' or dojo.ui.listdisplay ~= 'select' then
+		return
+	end
+	if type(start.p) ~= 'table' or type(start.p[1]) ~= 'table'
+		or type(start.p[1].t_selected) ~= 'table' or start.p[1].t_selected[1] == nil then
+		return
+	end
+	local ref = start.p[1].t_selected[1].ref
+	local ok, charData = pcall(start.f_getCharData, ref)
+	if not ok or type(charData) ~= 'table' then
+		return
+	end
+	local lessons = dojo.f_lessonsFor(charData)
+	if #lessons == 0 then
+		return
+	end
+	-- Var-gated lessons wait for the match-load list.
+	for _, l in ipairs(lessons) do
+		if l.showforvar[1] ~= nil then
+			return
+		end
+	end
+	local sec = dojo.f_pauseSec()
+	if sec == nil then
+		return
+	end
+	-- Snapshot the picks so cancelling can step back (f_restoreSelect).
+	local snap = {}
+	for side = 1, 2 do
+		local p = start.p[side]
+		snap[side] = {t_selected = p.t_selected, t_selTemp = p.t_selTemp, t_selCmd = p.t_selCmd,
+			numChars = p.numChars, teamEnd = p.teamEnd, selEnd = p.selEnd}
+	end
+	dojo.backToSelect = false
+	local picked, empty = dojo.f_lessonListLoop(lessons, ref, sec)
+	if empty then
+		return
+	end
+	dojo.pendingLesson = picked
+	if picked == nil then
+		-- Back one step to the select screen; f_selectVersus calls the fight off.
+		dojo.backToSelect = true
+		dojo.backToSelectSnap = snap
+	end
+end
+
+--;========== Instruction pages ==========
+local function f_playSnd(snd)
+	if type(snd) == 'table' and tonumber(snd[1]) ~= nil and snd[1] >= 0 then
+		sndPlay(dojoSnd, snd[1], snd[2] or 0)
+	end
+end
+
+-- Show a page: build its portrait (system or char source) and play its sound.
+local function f_showPage(p, lesson)
+	local pg = lesson.pages[p.page]
+	if pg == nil then
+		return
+	end
 	local por = dojo.ui.instructions.portrait
 	local pp = type(pg.portrait) == 'table' and pg.portrait or {}
 	local spr, anim = por.spr, tonumber(por.anim)
 	if pp.spr ~= nil or pp.anim ~= nil then
 		spr, anim = pp.spr, pp.anim
 	end
-	if spr == nil and (anim == nil or anim < 0) then
-		return nil
-	end
-	local sprData, animData = nil, nil
-	if (pp.source or por.source) == 'char' then
-		local art = f_charArt(dojo.p1selref)
-		if art == nil then
-			return nil
+	p.portrait = nil
+	if spr ~= nil or (anim ~= nil and anim >= 0) then
+		local node = {spr = spr, anim = anim, offset = por.offset, scale = por.scale, facing = por.facing,
+			layerno = por.layerno, window = por.window}
+		if (pp.source or por.source) ~= 'char' then
+			f_anim(node)
+			p.portrait = node
+		else
+			local art = f_charArt(dojo.p1selref)
+			if art ~= nil then
+				f_anim(node, art.sff, art.anims)
+				p.portrait = node
+			end
 		end
-		sprData, animData = art.sff, art.anims
 	end
-	return f_loadAnimData({spr = spr, anim = anim, offset = por.offset, scale = por.scale,
-		facing = por.facing, layerno = por.layerno}, 0, 0, sprData, animData)
-end
-
--- Showing a page builds its portrait and plays its sound.
-local function f_showPage(p, lesson)
-	local pg = lesson.pages[p.page]
-	if pg == nil then
-		return
-	end
-	p.portrait = f_pagePortrait(pg)
 	f_playSnd(pg.snd or dojo.ui.instructions.page.snd)
 end
 
--- Portrait window is x1,y1,x2,y2 from its position; all zero leaves it unclipped.
-local function f_drawPortrait(a, por, x, y)
-	if a == nil then
-		return
-	end
-	local px, py = x + por.offset[1], y + por.offset[2]
-	local w = por.window
-	animSetLocalcoord(a, dojo.f_localcoord())
-	animSetPos(a, px, py)
-	if w[1] == 0 and w[2] == 0 and w[3] == 0 and w[4] == 0 then
-		animSetWindow(a, 0, 0, dojo.vislcx, dojo.mtlcy)
-	else
-		animSetWindow(a, px + w[1], py + w[2], px + w[3], py + w[4])
-	end
-	animUpdate(a)
-	animDraw(a)
-end
-
-----------------------------------------------------------------
--- Instruction pages
-----------------------------------------------------------------
--- Pages show once per lesson entry; the pause menu reopens them.
+-- Pages show once per lesson entry and reopen from the pause menu; dojo.pages is set while up.
 function dojo.f_openPages(index)
 	local lesson = dojo.data ~= nil and dojo.data.lessons[index] or nil
 	if lesson == nil or type(lesson.pages) ~= 'table' or #lesson.pages == 0 then
 		return false
 	end
 	lesson.pagesSeen = true
-	dojo.pages = {open = true, lesson = index, page = 1, ticks = 0}
+	dojo.pages = {lesson = index, page = 1, ticks = 0}
 	dojo.f_menuHold(true)
 	f_playSnd(dojo.ui.instructions.snd)
 	f_showPage(dojo.pages, lesson)
@@ -4350,18 +3614,12 @@ function dojo.f_openPages(index)
 end
 
 function dojo.f_closePages()
-	if dojo.pages ~= nil then
-		dojo.pages.open = false
-	end
+	dojo.pages = nil
 	dojo.f_menuHold(false)
-	-- Reading is nobody's attempt time. A speedrun never opens the pages, so its run clock is safe.
+	-- Reading isn't attempt time (a speedrun never opens pages).
 	if dojo.data ~= nil then
 		dojo.f_armTimers(dojo.data.currentlesson)
 	end
-end
-
-function dojo.f_pagesOpen()
-	return dojo.pages ~= nil and dojo.pages.open
 end
 
 function dojo.f_pagesLoop()
@@ -4375,14 +3633,13 @@ function dojo.f_pagesLoop()
 	dojo.f_syncAspect()
 	dojo.f_menuHold(true)
 	local ins = dojo.ui.instructions
-	local t = dojo.teach
 	local x, y = ins.pos[1], ins.pos[2]
-	f_menuRect(ins.overlay, x, y)
-	f_drawArt(ins.bg, x, y)
-	f_drawPortrait(p.portrait, ins.portrait, x, y)
+	f_drawRect(ins.overlay, x, y)
+	f_drawAnim(ins.bg, x, y)
+	f_drawAnim(p.portrait, x, y)
 	local title = pg.title ~= '' and pg.title or lesson.name
-	f_drawText(t.title, ins.title, x, y, (ins.title.text:gsub('%%s', title):gsub('%%n', lesson.name)))
-	-- The body types itself out at drawspeed frames per character; 0 shows it all at once.
+	f_drawText(ins.title, (ins.title.text:gsub('%%s', title):gsub('%%n', lesson.name)), x, y)
+	-- Type the body out at drawspeed frames per character; 0 shows it at once.
 	local body = (pg.text:gsub('\\n', '\n'))
 	local speed = ins.text.drawspeed
 	local shown = #body
@@ -4390,23 +3647,21 @@ function dojo.f_pagesLoop()
 		shown = math.min(#body, math.floor(p.ticks / speed) + 1)
 	end
 	p.ticks = p.ticks + 1
-	t.body:update({x = x + ins.text.offset[1], y = y + ins.text.offset[2], text = body:sub(1, shown)})
-	f_wrapText(t.body, ins.text, x, y)
-	t.body:draw()
+	f_drawText(ins.text, body:sub(1, shown), x, y, 'wrap')
 	if #lesson.pages > 1 then
-		f_drawText(t.page, ins.page, x, y, (ins.page.text:gsub('%%s', tostring(p.page)):gsub('%%t', tostring(#lesson.pages))))
+		f_drawText(ins.page, (ins.page.text:gsub('%%s', tostring(p.page)):gsub('%%t', tostring(#lesson.pages))), x, y)
 	end
-	f_drawText(t.prompt, ins.prompt, x, y, ins.prompt.text)
-	f_drawArt(ins.front, x, y)
+	f_drawText(ins.prompt, ins.prompt.text, x, y)
+	f_drawAnim(ins.front, x, y)
 
 	-- Pause section keys, sampled every frame so a held button isn't a fresh press.
-	local sec = dojo.f_selectSection()
+	local sec = dojo.f_pauseSec()
 	if sec == nil then
 		return
 	end
 	player(1)
-	local done = f_matchPressed(p, 'done', sec.menu.done.key, false)
-	local back = f_matchPressed(p, 'cancel', sec.menu.cancel.key, false)
+	local done = f_pressed(p, 'done', sec.menu.done.key, false)
+	local back = f_pressed(p, 'cancel', sec.menu.cancel.key, false)
 	if p.wait == nil then
 		p.wait = 10
 	end
@@ -4432,321 +3687,14 @@ function dojo.f_pagesLoop()
 	end
 end
 
-----------------------------------------------------------------
--- Repetitions, failures and hints
-----------------------------------------------------------------
--- Zero every step's hit tallies for a fresh attempt.
-local function f_clearStepCounts(index)
-	for _, s in ipairs(dojo.data.lessons[index].steps) do
-		for k = 1, s.numofmicrosteps, 1 do
-			s.stephitscount[k] = 0
-			s.comboCountonstep[k] = 0
-		end
-	end
-end
-
-function dojo.f_countRep(index)
-	local lesson = dojo.data.lessons[index]
-	-- A demo never earns a clear here; demonstrations-only records its own in f_demoOnlyNext.
-	local watching = dojo.f_demoActive() or dojo.f_demoOnly()
-	if not watching then
-		lesson.repsdone = (lesson.repsdone or 0) + 1
-	end
-	if lesson.repsdone >= (lesson.reps or 1) and not watching then
-		lesson.repsdone = 0
-		return true
-	end
-	dojo.f_spendState()
-	f_clearStepCounts(index)
-	dojo.data.currentlessonstep = 1
-	dojo.data.currentlessonmicrostep = 1
-	-- Keep the finishing combo's count so its next frame isn't a fresh hit.
-	dojo.data.comboCounter = comboCount()
-	dojo.data.validfortickcount = 0
-	dojo.data.windowExpired = false
-	return false
-end
-
--- Count a lost attempt toward hintafter; idle frames at step one aren't failures.
-function dojo.f_noteFail(index)
-	local lesson = dojo.data.lessons[index]
-	if lesson ~= nil and not dojo.f_demoActive() and not dojo.f_demoOnly() then
-		lesson.fails = (lesson.fails or 0) + 1
-	end
-end
-
--- Restart the attempt from step one, counting a failure if progress was lost.
-function dojo.f_resetAttempt(index, si, mi)
-	local step = dojo.data.lessons[index].steps[si]
-	if dojo.f_comboUnderway(step, mi, si) then
-		dojo.f_noteFail(index)
-	end
-	dojo.f_spendState()
-	dojo.data.currentlessonstep = 1
-	dojo.data.currentlessonmicrostep = 1
-	-- Clear all steps, so the idle reset next frame isn't a second failure.
-	f_clearStepCounts(index)
-	dojo.data.comboCounter = 0
-	dojo.data.validfortickcount = 0
-	dojo.data.windowExpired = false
-end
-
--- Whether a drop to zero combo loses progress: hits on this step, or a combo from earlier steps.
-function dojo.f_comboUnderway(step, mi, si)
-	return ((si > 1 or mi > 1) and dojo.data.comboCounter > 0) or (step.stephitscount[mi] or 0) > 0
-end
-
-function dojo.f_hintsOn()
-	return f_bool(opts.Hints, true)
-end
-
--- The repetition counter and the hint, drawn with the rest of the lesson HUD.
-function dojo.f_drawLessonExtras(index)
-	local lesson = dojo.data.lessons[index]
-	if lesson == nil then
-		return
-	end
-	local tm, t = dojo.ui, dojo.teach
-	if (lesson.reps or 1) > 1 then
-		local rep = tm.repcounter
-		f_drawText(t.rep, rep.text, rep.pos[1], rep.pos[2],
-			(rep.text.text:gsub('%%s', tostring(lesson.repsdone or 0)):gsub('%%t', tostring(lesson.reps))))
-	end
-	if dojo.f_recording() then
-		local dm = tm.demo
-		local who = dojo.rec.pn == 2 and 'REC DUMMY' or 'REC'
-		local label = dojo.rec.phase == 'recording' and (who .. ' ' .. #dojo.rec.frames) or (who .. ' - waiting for input (pause to stop)')
-		f_drawText(t.demo, dm.text, dm.pos[1], dm.pos[2], label)
-	elseif dojo.f_demoActive() then
-		local dm = tm.demo
-		f_drawArt(dm.bg, dm.pos[1], dm.pos[2])
-		f_drawText(t.demo, dm.text, dm.pos[1], dm.pos[2], dm.text.text)
-		if dojo.f_demoOnly() then
-			local dp = tm.demoonlyprompt
-			local last = index >= #dojo.data.lessons
-			local str = last and dp.text.last or dp.text.text
-			if str ~= '' then
-				f_drawText(t.demoonlyprompt, dp.text, dp.pos[1], dp.pos[2], str)
-			end
-		end
-	elseif dojo.f_demoOffered(lesson) then
-		local dp = tm.demoprompt
-		f_drawText(t.demoprompt, dp.text, dp.pos[1], dp.pos[2], dp.text.text)
-	end
-	local hint = tm.hint
-	if lesson.hint ~= '' and not dojo.f_demoActive() and dojo.f_hintsOn() and (lesson.fails or 0) >= (lesson.hintafter or 0) then
-		f_drawArt(hint.bg, hint.pos[1], hint.pos[2])
-		t.hint:update({x = hint.pos[1] + hint.text.offset[1], y = hint.pos[2] + hint.text.offset[2],
-			text = (hint.text.text:gsub('%%s', (lesson.hint:gsub('%%', '%%%%'))))})
-		f_wrapText(t.hint, hint.text, hint.pos[1], hint.pos[2])
-		t.hint:draw()
-	end
-end
-
-----------------------------------------------------------------
--- Event steps: guard, isguarded, p2stateno
-----------------------------------------------------------------
--- Guard-hit states from common1: standing, crouching and air guard. Entering one is a block.
-dojo.t_guardStates = {[150] = 'high', [151] = 'high', [152] = 'low', [153] = 'low', [154] = 'air', [155] = 'air'}
-
--- Per-frame events stamped with the frame: P1 blocked, P1 hit, P1's move blocked, dummy state.
-function dojo.f_trackEvents(newinstance)
-	local d = dojo.data
-	d.frame = (d.frame or 0) + 1
-	local ev = d.ev
-	if ev == nil then
-		ev = {}
-		d.ev = ev
-	end
-	local sn = stateNo()
-	local kind = dojo.t_guardStates[sn]
-	if kind ~= nil and newinstance and (sn == 150 or sn == 152 or sn == 154) then
-		ev.guardFrame, ev.guardKind = d.frame, kind
-	end
-	local mt = moveType()
-	if mt == 'H' and ev.lastMoveType ~= 'H' then
-		ev.hitFrame = d.frame
-	end
-	ev.lastMoveType = mt
-	local mg = moveGuarded()
-	if mg > 0 and ((ev.lastGuarded or 0) == 0 or mg < ev.lastGuarded) then
-		ev.guardedFrame = d.frame
-	end
-	ev.lastGuarded = mg
-	-- P1's projectiles being blocked: ticks since the last blocked contact, -1 when the last contact wasn't one.
-	local okp, pg = pcall(projGuardedTime, 0)
-	pg = okp and tonumber(pg) or -1
-	if pg >= 0 and ((ev.lastProjGuarded or -1) < 0 or pg < ev.lastProjGuarded) then
-		ev.projGuardedFrame = d.frame
-	end
-	ev.lastProjGuarded = pg
-	player(2)
-	local p2 = stateNo()
-	local p2t = time()
-	if p2 ~= ev.p2State or (ev.p2Time ~= nil and p2t < ev.p2Time) then
-		ev.p2Frame = d.frame
-	end
-	ev.p2State, ev.p2Time = p2, p2t
-	player(1)
-end
-
-local function f_inList(list, v)
-	if type(list) ~= 'table' then
-		return false
-	end
-	for _, x in ipairs(list) do
-		if x == v then
-			return true
-		end
-	end
-	return false
-end
-
--- Whether the dummy's state satisfies the microstep's p2stateno (free when it declares none).
-function dojo.f_p2StateOk(step, mi)
-	local want = step.p2stateno[mi]
-	if want == nil or #want == 0 then
-		return true
-	end
-	return f_inList(want, dojo.data.ev ~= nil and dojo.data.ev.p2State or nil)
-end
-
--- Event step: guard, isguarded, or dummy state with nothing else asked.
-function dojo.f_isEventStep(step, mi)
-	if step.guard[mi] ~= nil or step.isguarded[mi] then
-		return true
-	end
-	return step.p2stateno[mi] ~= nil and #step.p2stateno[mi] > 0
-		and #step.stateno == 0 and #step.animno == 0 and #step.projid == 0
-end
-
--- Advance past the microstep, and past the step and lesson when last; event steps only.
-local function f_advanceMicro(index, si, mi)
-	local step = dojo.data.lessons[index].steps[si]
-	step.stephitscount[mi] = 0
-	dojo.data.stringUnit = nil
-	dojo.data.currentlessonmicrostep = mi + 1
-	dojo.data.validfortickcount = step.validfortickcount[mi] or 0
-	dojo.data.windowExpired = false
-	dojo.data.comboCounter = comboCount()
-	if dojo.data.currentlessonmicrostep > step.numofmicrosteps then
-		dojo.data.currentlessonmicrostep = 1
-		dojo.data.currentlessonstep = si + 1
-		if dojo.data.currentlessonstep > #dojo.data.lessons[index].steps and dojo.f_countRep(index) then
-			dojo.f_completeLesson(index)
-		end
-	end
-end
-
--- Blockstring: an isguarded unit right after another must land before the dummy leaves blockstun.
--- Enforced once the dummy is seen in blockstun after the earlier block, so arrival-frame timing can't fail it.
-local function f_blockstringBroken(index, si, mi)
-	local d = dojo.data
-	local lesson = d.lessons[index]
-	local ps, pm = nil, nil
-	if mi > 1 then
-		ps, pm = lesson.steps[si], mi - 1
-	elseif si > 1 then
-		ps = lesson.steps[si - 1]
-		pm = ps.numofmicrosteps
-	end
-	if ps == nil or not ps.isguarded[pm] then
-		return false
-	end
-	local unit = si .. ':' .. mi
-	if d.stringUnit ~= unit then
-		d.stringUnit, d.stringSeen = unit, false
-	end
-	if dojo.t_guardStates[(d.ev or {}).p2State] ~= nil then
-		d.stringSeen = true
-		return false
-	end
-	return d.stringSeen
-end
-
--- isguarded with projid: the blocked contact was one of the step's projectiles, fired from its stateno if any.
-local function f_projGuardMatch(step, mi, statecheck)
-	local want = step.stateno[mi]
-	for _, id in ipairs(step.projid[mi]) do
-		local ok, t = pcall(projGuardedTime, id)
-		if ok and tonumber(t) ~= nil and tonumber(t) >= 0 then
-			if want == nil or #want == 0 or statecheck then
-				return true
-			end
-			for _, s in ipairs(want) do
-				if dojo.data.projsource[id] == s then
-					return true
-				end
-			end
-		end
-	end
-	return false
-end
-
--- Root pass only: every event is the root's (P1 blocking, P1's move blocked, the dummy's state).
-function dojo.f_checkEventStep(index, si, mi, statecheck, animcheck)
-	local d, ev = dojo.data, dojo.data.ev or {}
-	local step = d.lessons[index].steps[si]
-	local need = math.max(step.hitcount[mi] or 1, 1)
-	local happened = false
-	if step.guard[mi] ~= nil then
-		local want = step.guard[mi]
-		happened = ev.guardFrame == d.frame and (want == 'any' or want == ev.guardKind)
-		if not happened and ev.hitFrame == d.frame then
-			-- Hit instead of blocking: that attempt is over.
-			dojo.f_noteFail(index)
-			dojo.f_spendState()
-			d.currentlessonstep, d.currentlessonmicrostep = 1, 1
-			step.stephitscount[mi] = 0
-			return
-		end
-	elseif step.isguarded[mi] then
-		if step.projid[mi] ~= nil and #step.projid[mi] > 0 then
-			-- A projectile is blocked on the projectile, not on P1's move.
-			happened = ev.projGuardedFrame == d.frame and f_projGuardMatch(step, mi, statecheck)
-		else
-			happened = ev.guardedFrame == d.frame and statecheck and animcheck
-		end
-		if not happened and f_blockstringBroken(index, si, mi) then
-			-- The dummy got out of blockstun between blocked steps: that attempt is over.
-			dojo.f_noteFail(index)
-			dojo.f_spendState()
-			d.currentlessonstep, d.currentlessonmicrostep = 1, 1
-			d.stringUnit = nil
-			step.stephitscount[mi] = 0
-			return
-		end
-	else
-		happened = ev.p2Frame == d.frame
-	end
-	if not happened and d.windowExpired then
-		-- The previous step's window ran out first: that attempt is over, whatever the combo.
-		dojo.f_noteFail(index)
-		dojo.f_spendState()
-		d.currentlessonstep, d.currentlessonmicrostep = 1, 1
-		d.stringUnit = nil
-		d.validfortickcount, d.windowExpired = 0, false
-		step.stephitscount[mi] = 0
-		return
-	end
-	if happened and dojo.f_p2StateOk(step, mi) then
-		step.stephitscount[mi] = (step.stephitscount[mi] or 0) + 1
-		if step.stephitscount[mi] >= need then
-			f_advanceMicro(index, si, mi)
-		end
-	end
-end
-
---;===========================================================
---; Input scripts: demonstrations (P1) and dummy scripts (P2)
---;===========================================================
--- Input scripts: frames:inputs tokens, + joins, _ is nothing, F/B face-relative; dojo.zss asserts them.
+--;========== Input scripts, demos and recording ==========
+-- Input scripts: frames:inputs tokens, + joins, _ is none, F/B face-relative.
 dojo.t_scriptInputs = {'U', 'D', 'F', 'B', 'a', 'b', 'c', 'x', 'y', 'z', 's', 'd', 'w'}
 local t_scriptValid = {}
 for _, k in ipairs(dojo.t_scriptInputs) do t_scriptValid[k] = true end
 dojo.scriptMaxFrames = 3600
 
--- Script text -> array of per-frame input sets; nil and a reason when it cannot be read.
+-- Script text to per-frame input sets; nil and a reason if unreadable.
 function dojo.f_parseScript(src)
 	if type(src) ~= 'string' or src:match('^%s*$') then
 		return nil, 'empty'
@@ -4787,7 +3735,7 @@ end
 -- One running script per side: dojo.scripts[1] the demo, [2] the dummy's.
 dojo.scripts = {}
 
--- Map names are case-insensitive, so directions avoid colliding with the d and b buttons.
+-- Map names are case-insensitive, so directions avoid the d and b buttons.
 dojo.t_scriptMapName = {U = 'Up', D = 'Down', F = 'Fwd', B = 'Back'}
 
 local function f_setScriptMaps(pn, set)
@@ -4799,19 +3747,14 @@ local function f_setScriptMaps(pn, set)
 	player(1)
 end
 
-local function f_idleFrame(set)
-	return next(set) == nil
-end
-
--- distance: a looping dummy script's _iksys_dojoDistance. The dummy keeps that distance on the script's idle
--- frames; an action (the first input frame after idle) found out of place holds the script, and once the
--- dummy is back in place the script starts over from its first frame.
+-- distance: a looping dummy script holds an out-of-place action until the dummy is back, then restarts.
 function dojo.f_startScript(pn, frames, loop, delay, distance)
 	local s = {frames = frames, pos = 1, loop = loop, delay = delay or 0, wait = 0, distance = distance}
 	if distance ~= nil then
+		-- An action starts at each input frame that follows an idle one.
 		s.actionStart = {}
 		for i = 1, #frames, 1 do
-			if not f_idleFrame(frames[i]) and (i == 1 or f_idleFrame(frames[i - 1])) then
+			if next(frames[i]) ~= nil and (i == 1 or next(frames[i - 1]) == nil) then
 				s.actionStart[i] = true
 			end
 		end
@@ -4819,7 +3762,7 @@ function dojo.f_startScript(pn, frames, loop, delay, distance)
 	dojo.scripts[pn] = s
 end
 
--- Distance keeping on or off for a gated script's dummy; off also ends any walk in progress.
+-- Distance keeping on or off for a gated script's dummy; off ends any walk.
 local function f_scriptWalk(pn, s, on)
 	player(pn)
 	mapSet('_iksys_dojoDistance', on and s.distance or 0)
@@ -4828,15 +3771,6 @@ local function f_scriptWalk(pn, s, on)
 	end
 	player(1)
 	s.walking = on
-end
-
--- Whether the dummy is where a gated script's action expects it. Only the cooperative dummy keeps
--- distance (dojo.zss), so AI and manual control are never held.
-local function f_scriptInPlace(pn)
-	player(pn)
-	local ok = map('_iksys_dojoDummyControl') ~= 0 or map('_iksys_dojoInPlace') ~= 0
-	player(1)
-	return ok
 end
 
 function dojo.f_stopScript(pn)
@@ -4851,14 +3785,21 @@ function dojo.f_stopScript(pn)
 	end
 end
 
--- One frame of every running script. Returns nothing; a finished non-looping script stops itself.
+-- One frame of every running script; a finished demo script moves its demo to its tail.
 function dojo.f_scriptTick()
 	for pn = 1, 2, 1 do
 		local s = dojo.scripts[pn]
 		if s ~= nil then
 			local gated = s.distance ~= nil
+			-- Whether the dummy is in place for a gated action (only the cooperative dummy keeps distance).
+			local inPlace = false
+			if gated then
+				player(pn)
+				inPlace = map('_iksys_dojoDummyControl') ~= 0 or map('_iksys_dojoInPlace') ~= 0
+				player(1)
+			end
 			if pn == 2 and dojo.draw ~= nil and dojo.draw.fade > 0 then
-				-- A reset fade repositions both sides: press nothing through it, then start over from the top.
+				-- A reset fade: press nothing, then start over from the top.
 				s.pos, s.wait, s.holding = 1, 0, false
 				if gated then f_scriptWalk(pn, s, false) end
 				f_setScriptMaps(pn, {})
@@ -4866,7 +3807,7 @@ function dojo.f_scriptTick()
 				-- Walking back into place; the script starts over once the dummy gets there.
 				f_scriptWalk(pn, s, true)
 				f_setScriptMaps(pn, {})
-				if f_scriptInPlace(pn) then
+				if inPlace then
 					s.pos, s.holding = 1, false
 				end
 			elseif s.wait > 0 then
@@ -4880,17 +3821,19 @@ function dojo.f_scriptTick()
 					f_setScriptMaps(pn, {})
 				else
 					dojo.f_stopScript(pn)
-					if pn == 1 then
-						dojo.f_demoScriptDone()
+					if pn == 1 and dojo.demo ~= nil then
+						dojo.demo.phase = 'tail'
+						dojo.demo.tail = 0
+						dojo.demo.neutral = 0
 					end
 				end
-			elseif gated and s.actionStart[s.pos] and not f_scriptInPlace(pn) then
+			elseif gated and s.actionStart[s.pos] and not inPlace then
 				-- Out of place: hold the script until the dummy is back, then run it from the top.
 				s.holding = true
 				f_scriptWalk(pn, s, true)
 				f_setScriptMaps(pn, {})
 			else
-				if gated then f_scriptWalk(pn, s, f_idleFrame(s.frames[s.pos])) end
+				if gated then f_scriptWalk(pn, s, next(s.frames[s.pos]) == nil) end
 				f_setScriptMaps(pn, s.frames[s.pos])
 				s.pos = s.pos + 1
 			end
@@ -4898,75 +3841,30 @@ function dojo.f_scriptTick()
 	end
 end
 
--- Switch off the dummy's own movement and jam so it can't fight a script (guard stays).
-local function f_quietDummy()
+-- Stop the dummy's own movement and jam so it can't fight a script; all: also script, guard, timers.
+function dojo.f_dummyIdle(all)
+	if all then
+		dojo.f_stopScript(2)
+	end
 	player(2)
 	mapSet('_iksys_dojoDummyMode', 0)
 	mapSet('_iksys_dojoButtonJam', 0)
 	mapSet('_iksys_dojoDistance', 0)
+	if all then
+		mapSet('_iksys_dojoGuardMode', 0)
+		mapSet('_iksys_dojoDirection', 0)
+		mapSet('_iksys_dojoJumpDelay', 0)
+		mapSet('_iksys_dojoJumpHold', 0)
+		mapSet('_iksys_dojoAirJamState', 0)
+	end
 	player(1)
 end
 
--- Everything the dummy does on its own off, guard and any walk included: it stands still until
--- f_dummySetup hands it a lesson's settings again.
-function dojo.f_clearDummy()
-	dojo.f_stopScript(2)
-	f_quietDummy()
-	player(2)
-	mapSet('_iksys_dojoGuardMode', 0)
-	mapSet('_iksys_dojoDirection', 0)
-	mapSet('_iksys_dojoJumpDelay', 0)
-	mapSet('_iksys_dojoJumpHold', 0)
-	mapSet('_iksys_dojoAirJamState', 0)
-	player(1)
-end
+--;---------- Demonstrations ----------
+-- Demo: restart, point P1 at an empty slot, play demoscript; done/cancel skips.
+dojo.demoSlot = 12 -- MaxPlayerNo, unused by any pad in practice
 
--- The dummy's script runs while its lesson is accepting input.
-function dojo.f_startDummyScript(index)
-	dojo.f_stopScript(2)
-	-- A dummy take is the author driving the dummy: no script, and none of its own moves.
-	if dojo.rec ~= nil and dojo.rec.pn == 2 then
-		f_quietDummy()
-		return
-	end
-	local lesson = dojo.data.lessons[index]
-	if lesson == nil or lesson.dummyscript == '' then
-		return
-	end
-	if lesson.dummyframes == nil then
-		local frames, why = dojo.f_parseScript(lesson.dummyscript)
-		if frames == nil then
-			print('Dojo: "' .. lesson.name .. '" has an unreadable dummyscript (' .. why .. ').')
-			lesson.dummyscript = ''
-			return
-		end
-		lesson.dummyframes = frames
-	end
-	f_quietDummy()
-	-- A looping script with a dummypos distance acts from that distance, not wherever the player has pushed or left the dummy.
-	local distance = lesson.dummyscriptloop and dojo.t_dummyDistance[lesson.dummypos] or nil
-	dojo.f_startScript(2, lesson.dummyframes, lesson.dummyscriptloop, lesson.dummyscriptdelay, distance)
-end
-
-----------------------------------------------------------------
--- Demonstrations
-----------------------------------------------------------------
--- Demo: restart, point P1 at an empty slot, play demoscript; nothing recorded, done/cancel skips.
-dojo.demoSlot = 12 -- MaxPlayerNo; nobody's keys or pad are configured on it in practice
-
-function dojo.f_demoActive()
-	return dojo.demo ~= nil
-end
-
-function dojo.f_hasDemo(index)
-	local lesson = dojo.data ~= nil and dojo.data.lessons[index] or nil
-	return lesson ~= nil and lesson.demoscript ~= ''
-end
-
--- The shield: P1's character reads the empty demo slot, so nothing the player presses reaches it. The
--- UI reads controllers through the same remap, so a spare controller with no character on it (the
--- watcher) is pointed at P1's own input instead: the player's presses are still seen, getInput(-1)
--- included, without ever driving the demo.
+-- The shield: P1 reads the empty demo slot, and a spare controller (watcher) reads P1's input instead.
 dojo.t_watchKeys = {'a', 'b', 'c', 'x', 'y', 'z', 'd', 'w'}
 -- Frames after the watcher is pointed at P1 before its buttons are trusted.
 dojo.shieldSettle = 4
@@ -5006,6 +3904,11 @@ function dojo.f_shieldOff()
 		return
 	end
 	dojo.shield = nil
+	-- A match end already put the remaps back (main.f_restoreInput): nothing of ours to undo.
+	local ok, cur = pcall(getRemapInput, 1)
+	if ok and cur ~= dojo.demoSlot then
+		return
+	end
 	pcall(remapInput, 1, sh.remap)
 	if sh.watcher ~= nil then
 		pcall(remapInput, sh.watcher, sh.watcherRemap)
@@ -5020,46 +3923,6 @@ function dojo.f_shieldHeld()
 	end
 	local ok, t = pcall(getInputTime, sh.watcher, dojo.t_watchKeys)
 	return ok and type(t) == 'number' and t > 0
-end
-
--- A fresh press of a watched button: one that started after the shield went up, never one carried
--- in (the press that closed the pages, or the one that ended the last demo).
-function dojo.f_shieldPressed()
-	local sh = dojo.shield
-	if sh == nil then
-		return false
-	end
-	local held = dojo.f_shieldHeld()
-	-- The watcher's buffer only picks P1 up on its next step, so for its first frames a button still
-	-- held from the pages reads as let go. Nothing is a release, or a press, until it has caught up.
-	if sh.settle > 0 then
-		sh.settle = sh.settle - 1
-		sh.released = false
-		return false
-	end
-	local pressed = held and sh.released
-	sh.released = not held
-	return pressed
-end
-
--- Every frame: a shield kept up past its demo (demonstrations-only, between lessons) stays up through
--- the fade into the next lesson, and comes down only once something that holds the character still
--- needs P1's input (the pages or the lesson list) and the press that moved on has been let go. A
--- lesson that goes straight to its demo takes the shield over without it ever coming down.
-function dojo.f_shieldTick()
-	if dojo.shield == nil then
-		return
-	end
-	-- The buttons that drive the pause menu are its own: one still held as it closes isn't a fresh press.
-	if paused() then
-		dojo.shield.released = false
-	end
-	if dojo.f_demoActive() or dojo.f_shieldHeld() then
-		return
-	end
-	if not dojo.f_demoOnly() or dojo.f_pagesOpen() or (dojo.select ~= nil and dojo.select.open) then
-		dojo.f_shieldOff()
-	end
 end
 
 -- inPlace skips the restart when the pair are already in their start positions.
@@ -5078,8 +3941,8 @@ function dojo.f_startDemo(index, inPlace)
 		-- Ends any demo already running, handing its remap back, before this one takes P1.
 		dojo.f_gotoLesson(index, false, true)
 	else
-		-- No fade, but the lesson is set up again so the dummy starts over with the demo (f_drawer).
-		if dojo.f_pagesOpen() then
+		-- No fade, but set the lesson up again so the dummy restarts with the demo.
+		if dojo.pages ~= nil then
 			dojo.f_closePages()
 		end
 		dojo.data.lessons[index].active = false
@@ -5087,10 +3950,9 @@ function dojo.f_startDemo(index, inPlace)
 	end
 	-- P1's own input goes for the whole demo, fade and wait included.
 	dojo.f_shieldOn()
-	-- The dummy goes quiet until the demo starts: whatever it was doing would otherwise carry on through
-	-- the fade, and its actions would start out of step with the demo script.
+	-- Quiet the dummy until the demo starts, so it begins in step with the script.
 	dojo.f_stopScript(2)
-	f_quietDummy()
+	dojo.f_dummyIdle()
 	player(2)
 	mapSet('_iksys_dojoDirection', 0)
 	player(1)
@@ -5106,13 +3968,12 @@ end
 function dojo.f_demoTick()
 	local dm = dojo.demo
 	if dm.phase == 'waiting' then
-		-- for the restart's fade and reposition to finish; f_drawer starts it (dojo.f_demoBegin)
+		-- for the restart's fade and reposition to finish; f_beginLesson starts it
 		if dojo.draw.fade == 0 and not paused() then
 			dm.wait = dm.wait + 1
 		end
 	elseif dm.phase == 'tail' then
-		-- Let the last move play out: hand back once P1 has stood in neutral (control, standing idle)
-		-- for dojo.demoNeutralHold frames, or after dojo.demoTailMax frames whatever P1 is doing.
+		-- Tail: hand back once P1 stands in neutral for demoNeutralHold frames, or after demoTailMax.
 		dm.tail = dm.tail + 1
 		if ctrl() and stateNo() == 0 then
 			dm.neutral = dm.neutral + 1
@@ -5120,7 +3981,7 @@ function dojo.f_demoTick()
 			dm.neutral = 0
 		end
 		if dm.neutral >= dojo.demoNeutralHold or dm.tail >= dojo.demoTailMax then
-			if dojo.f_demoOnly() then
+			if dojo.demoOnly then
 				-- demonstrations-only: round again until the player moves on
 				dojo.f_startDemo(dm.lesson)
 			else
@@ -5129,15 +3990,33 @@ function dojo.f_demoTick()
 			return
 		end
 	end
-	local sec = dojo.f_selectSection()
-	if dojo.f_demoOnly() then
-		-- Any button (a b c x y z d w), at any point of the demo, moves on. It is read through the
-		-- watcher, never the character, and needs a fresh press.
-		if dojo.f_shieldPressed() then
+	local sec = dojo.f_pauseSec()
+	if dojo.demoOnly then
+		-- Demonstrations-only: a fresh press read via the watcher moves on (not while the watcher settles).
+		local sh, pressed = dojo.shield, false
+		if sh ~= nil and sh.settle > 0 then
+			sh.settle = sh.settle - 1
+			sh.released = false
+		elseif sh ~= nil then
+			local held = dojo.f_shieldHeld()
+			pressed = held and sh.released
+			sh.released = not held
+		end
+		if pressed then
 			if sec ~= nil then
 				sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
 			end
-			dojo.f_demoOnlyNext(dm.lesson)
+			-- Keep P1 shielded until the press is let go; the Game Tutorial counts moving on as a clear.
+			dojo.f_endDemo(false, true)
+			if dojo.track == 'game' then
+				dojo.f_markCleared(dojo.data.lessons[dm.lesson])
+				dojo.selectDirty = true
+			end
+			if dm.lesson < #dojo.data.lessons then
+				dojo.f_gotoLesson(dm.lesson + 1, false, true)
+			else
+				dojo.f_openSelect()
+			end
 			return
 		end
 	elseif sec ~= nil and dm.phase ~= 'waiting' then
@@ -5153,50 +4032,14 @@ function dojo.f_demoTick()
 	end
 end
 
--- Most frames a waiting demo holds the lesson's start for the pair to settle, so neither side is still
--- mid-move when the demo and the dummy begin.
+-- Most frames a waiting demo waits for the pair to settle.
 dojo.demoSettleMax = 120
 
--- Whether the lesson may start: always, unless a demo is waiting for both sides to stand idle.
-function dojo.f_demoReady()
-	local dm = dojo.demo
-	if dm == nil or dm.phase ~= 'waiting' then
-		return true
-	end
-	if dm.wait >= dojo.demoSettleMax then
-		return true
-	end
-	player(2)
-	local idle = stateNo() == 0
-	player(1)
-	return idle and stateNo() == 0
-end
-
--- Called by f_drawer on the frame the lesson starts, after the dummy's setup and script.
-function dojo.f_demoBegin()
-	local dm = dojo.demo
-	if dm == nil or dm.phase ~= 'waiting' then
-		return
-	end
-	dojo.f_startScript(1, dojo.data.lessons[dm.lesson].demoframes, false, 0)
-	dm.phase = 'playing'
-end
-
--- After the script's last input: frames P1 must stand in neutral before the demo ends, and the most
--- frames it waits for that (a move that never returns to neutral still hands back).
+-- Neutral frames needed before a demo ends, and the most frames it waits for them.
 dojo.demoNeutralHold = 20
 dojo.demoTailMax = 600
 
-function dojo.f_demoScriptDone()
-	if dojo.demo ~= nil then
-		dojo.demo.phase = 'tail'
-		dojo.demo.tail = 0
-		dojo.demo.neutral = 0
-	end
-end
-
--- restart: start the lesson over for the player (false when the match is being torn down).
--- keepShield: leave P1 shielded (dojo.f_shieldTick lets go once the buttons are up).
+-- restart: start the lesson over (false on teardown); keepShield: leave P1 shielded.
 function dojo.f_endDemo(restart, keepShield)
 	if not keepShield then
 		dojo.f_shieldOff()
@@ -5213,102 +4056,32 @@ function dojo.f_endDemo(restart, keepShield)
 	end
 end
 
--- Whether to put "watch the demo" in front of the player: lesson.demoafter failures and counting.
-function dojo.f_demoOffered(lesson)
-	return lesson.demoscript ~= '' and (lesson.demoafter or 0) > 0 and (lesson.fails or 0) >= lesson.demoafter
-end
-
-----------------------------------------------------------------
--- Recording a demo (authoring aid)
-----------------------------------------------------------------
--- RecordDemo: pause menu Record Demo / Dummy; the take prints and saves a script line to save/dojo_demo.txt.
+--;---------- Recording a demo (authoring aid) ----------
+-- RecordDemo: the take is printed and saved to save/dojo_demo.txt as a script line.
 dojo.recordEnabled = f_bool(dojo.ini.Config.RecordDemo, false)
 dojo.recordPath = 'save/dojo_demo.txt'
 
-----------------------------------------------------------------
--- Demonstrations only
-----------------------------------------------------------------
--- GameTutorialDemonstrationsOnly / CharacterGuidesDemonstrationsOnly: that track shows pages then a
--- looping demo, controller off. The Combined Tutorial does so only when both are on, as it mixes the two.
--- TutorialDemonstrationsOnly, the old single toggle, stands in for either one left out.
--- Only the Game Tutorial records clears, when the player moves on off a demo (f_demoOnlyNext).
-do
-	local cfg = dojo.ini.Config
-	local function f_on(key)
-		local v = cfg[key]
-		if v == nil or v == '' then
-			v = cfg.TutorialDemonstrationsOnly
-		end
-		return f_bool(v, false)
+--;---------- Demonstrations only ----------
+-- Per-track demonstrations-only switches; TutorialDemonstrationsOnly fills in for one left out.
+dojo.t_demoOnlyTracks = {}
+for track, key in pairs({game = 'GameTutorialDemonstrationsOnly', chars = 'CharacterGuidesDemonstrationsOnly'}) do
+	local v = dojo.ini.Config[key]
+	if v == nil or v == '' then
+		v = dojo.ini.Config.TutorialDemonstrationsOnly
 	end
-	local game = f_on('GameTutorialDemonstrationsOnly')
-	local chars = f_on('CharacterGuidesDemonstrationsOnly')
-	dojo.t_demoOnlyTracks = {game = game, chars = chars, combined = game and chars}
+	dojo.t_demoOnlyTracks[track] = f_bool(v, false)
 end
+dojo.t_demoOnlyTracks.combined = dojo.t_demoOnlyTracks.game and dojo.t_demoOnlyTracks.chars
 
-function dojo.f_demoOnly()
-	return dojo.profile ~= nil and dojo.profile.id == 'tutorial' and dojo.t_demoOnlyTracks[dojo.track] == true
-end
-
--- Whether a lesson is offered at all: in demonstrations-only, only one with a demo to show.
-local t_demoOnlyWarned = {}
-function dojo.f_lessonOffered(lesson)
-	if not dojo.f_demoOnly() or lesson.demoscript ~= '' then
-		return true
-	end
-	if not t_demoOnlyWarned[lesson] then
-		t_demoOnlyWarned[lesson] = true
-		print('Dojo: "' .. tostring(lesson.name) .. '" has no demoscript, so demonstrations-only leaves it out.')
-	end
-	return false
-end
-
--- A button during a demonstrations-only demo: on to the next lesson, or the list after the last one.
--- P1 stays shielded until the press is let go, so it never reaches the character.
--- In the Game Tutorial, moving on off a demo counts as clearing that lesson (no best time: nothing was played).
-function dojo.f_demoOnlyNext(index)
-	dojo.f_endDemo(false, true)
-	if dojo.track == 'game' then
-		dojo.f_recordClear(index)
-		dojo.selectDirty = true
-	end
-	if index < #dojo.data.lessons then
-		dojo.f_gotoLesson(index + 1, false, true)
-	else
-		dojo.f_openSelect()
-	end
-end
-
--- Start the demo whenever a lesson is up without pages or demo, so the player never gets control.
-function dojo.f_demoOnlyGuard()
-	if not dojo.f_demoOnly() or dojo.f_demoActive() or dojo.f_pagesOpen() then
-		return
-	end
-	local d = dojo.data
-	if not d.active or dojo.draw.success > 0 or dojo.draw.fade > 0 then
-		return
-	end
-	local index = d.currentlesson
-	if d.lessons[index] == nil or not dojo.f_hasDemo(index) then
-		return
-	end
-	dojo.f_startDemo(index, not d.demoOnlyPlayed)
-end
-
--- A frame set as script text: inputs in t_scriptInputs order, _ for none.
-local function f_setText(set)
-	local k = {}
-	for _, n in ipairs(dojo.t_scriptInputs) do
-		if set[n] then k[#k + 1] = n end
-	end
-	return #k > 0 and table.concat(k, '+') or '_'
-end
-
--- Frames -> "n:inputs, ..." with runs of identical frames merged; the inverse of f_parseScript.
-function dojo.f_scriptText(frames)
+-- Frames to script text, merging identical runs; the inverse of f_parseScript.
+local function f_scriptText(frames)
 	local out, last, run = {}, nil, 0
 	for _, set in ipairs(frames) do
-		local s = f_setText(set)
+		local k = {}
+		for _, n in ipairs(dojo.t_scriptInputs) do
+			if set[n] then k[#k + 1] = n end
+		end
+		local s = #k > 0 and table.concat(k, '+') or '_'
 		if s == last then
 			run = run + 1
 		else
@@ -5320,15 +4093,11 @@ function dojo.f_scriptText(frames)
 	return table.concat(out, ', ')
 end
 
-function dojo.f_recording()
-	return dojo.rec ~= nil
-end
-
 -- pn 1 records P1, pn 2 the dummy; a dummy take swaps controllers until it ends.
 function dojo.f_startRecording(pn)
 	pn = pn or 1
 	dojo.f_cancelRecording()
-	-- 'armed' until every button is let go, so the press that closed the menu is not recorded
+	-- 'armed' until all buttons are let go, so the menu press isn't recorded
 	dojo.rec = {frames = {}, phase = 'armed', pn = pn}
 	if pn == 2 then
 		local ok1, r1 = pcall(getRemapInput, 1)
@@ -5339,46 +4108,27 @@ function dojo.f_startRecording(pn)
 			pcall(remapInput, 2, r1)
 		end
 		dojo.f_stopScript(2)
-		f_quietDummy()
+		dojo.f_dummyIdle()
 	end
 end
 
--- Give the controllers back after a dummy take.
-local function f_releaseRecording(rec)
+-- Drop a take without printing it, giving the controllers back.
+function dojo.f_cancelRecording()
+	local rec = dojo.rec
+	dojo.rec = nil
 	if rec ~= nil and rec.remap ~= nil then
 		pcall(remapInput, 1, rec.remap[1])
 		pcall(remapInput, 2, rec.remap[2])
 	end
 end
 
--- Drop a take without printing it (the match is ending or being torn down).
-function dojo.f_cancelRecording()
-	local rec = dojo.rec
-	dojo.rec = nil
-	f_releaseRecording(rec)
-end
-
-local function f_heldNow(pn)
-	player(pn)
-	local set, any = {}, false
-	for _, k in ipairs(dojo.t_scriptInputs) do
-		local ok, t = pcall(inputTime, k)
-		if ok and type(t) == 'number' and t > 0 then
-			set[k], any = true, true
-		end
-	end
-	player(1)
-	return set, any
-end
-
 -- restart: after a dummy take, restart the lesson to restore the dummy's settings.
 function dojo.f_finishRecording(restart)
 	local rec = dojo.rec
-	dojo.rec = nil
 	if rec == nil then
 		return
 	end
-	f_releaseRecording(rec)
+	dojo.f_cancelRecording()
 	if rec.pn == 2 and restart ~= false and dojo.data ~= nil and #dojo.data.lessons > 0 then
 		local ct = math.min(dojo.data.currentlesson, #dojo.data.lessons)
 		dojo.f_gotoLesson(ct, false, true)
@@ -5386,7 +4136,7 @@ function dojo.f_finishRecording(restart)
 	end
 	local f = rec.frames
 	-- Trim empty leading/trailing frames and the start press that ended the take.
-	while #f > 0 and (next(f[#f]) == nil or (f[#f].s and f_setText(f[#f]) == 's')) do
+	while #f > 0 and (next(f[#f]) == nil or f_scriptText({f[#f]}) == '1:s') do
 		table.remove(f)
 	end
 	if #f == 0 then
@@ -5394,7 +4144,7 @@ function dojo.f_finishRecording(restart)
 		return
 	end
 	f[#f + 1] = {}
-	local line = (rec.pn == 2 and 'dummyscript = ' or 'demoscript = ') .. dojo.f_scriptText(f)
+	local line = (rec.pn == 2 and 'dummyscript = ' or 'demoscript = ') .. f_scriptText(f)
 	print('Dojo: recorded ' .. #f .. ' frames:\n' .. line)
 	local ok = pcall(main.f_fileWrite, dojo.recordPath, line .. '\n')
 	if ok then
@@ -5415,7 +4165,16 @@ function dojo.f_recordTick()
 		end
 		return
 	end
-	local set, any = f_heldNow(rec.pn or 1)
+	-- What the recorded side holds this frame.
+	player(rec.pn)
+	local set, any = {}, false
+	for _, k in ipairs(dojo.t_scriptInputs) do
+		local ok, t = pcall(inputTime, k)
+		if ok and type(t) == 'number' and t > 0 then
+			set[k], any = true, true
+		end
+	end
+	player(1)
 	if rec.phase == 'armed' then
 		if not any then
 			rec.phase = 'waiting'
@@ -5434,37 +4193,16 @@ function dojo.f_recordTick()
 	end
 end
 
---;===========================================================
---; menu.lua
---;===========================================================
-
-if menu.tutorialadvancement == nil then
-	menu.tutorialadvancement = 1
-end
-if menu.tutorialresetonsuccess == nil then
-	menu.tutorialresetonsuccess = 1
-end
-if menu.tutoriallayout == nil then
-	menu.tutoriallayout = 1
-end
-if menu.tutorialhints == nil then
-	menu.tutorialhints = 1
-end
-if menu.tutorialtextboxes == nil then
-	menu.tutorialtextboxes = 1
-end
-if menu.tutorialspeedrun == nil then
-	menu.tutorialspeedrun = 2
-end
--- One state per clear, so wiping this character does not leave the everything row claiming it too.
-if menu.tutorialclearprogress == nil then
-	menu.tutorialclearprogress = 1
-end
-if menu.tutorialclearcharprogress == nil then
-	menu.tutorialclearcharprogress = 1
+--;========== Pause menu items ==========
+-- Each row's starting value index, until the first match sets them from the preferences.
+for row, i in pairs({tutorialadvancement = 1, tutorialresetonsuccess = 1, tutoriallayout = 1, tutorialhints = 1,
+	tutorialtextboxes = 1, tutorialspeedrun = 2, tutorialclearprogress = 1, tutorialclearcharprogress = 1}) do
+	if menu[row] == nil then
+		menu[row] = i
+	end
 end
 
--- Legacy trials* pause itemnames, renamed to the shared tutorial* ones before menus build.
+-- Legacy trials* pause itemnames and their tutorial* names.
 dojo.t_legacyPauseItems = {
 	trialsinstructions = 'tutorialinstructions',
 	trialsdemo = 'tutorialdemo',
@@ -5540,77 +4278,74 @@ local function f_renameLegacyPause(sec)
 		end
 	end
 end
-f_renameLegacyPause(dojo.f_pauseSection(dojo.t_profiles.trials))
 
--- Pause option value labels from the profile's section; rebuilt per profile.
+-- Each option row's values in menu order, with default labels (overridable via menu.valuename).
+local t_rowValues = {
+	tutorialadvancement = {{'autoadvance', 'Auto-Advance'}, {'repeat', 'Repeat'}},
+	tutorialresetonsuccess = {{'enabled', 'Yes'}, {'disabled', 'No'}},
+	tutoriallayout = {{'vertical', 'Vertical'}, {'horizontal', 'Horizontal'}},
+	tutorialhints = {{'show', 'Show'}, {'hide', 'Hide'}},
+	tutorialtextboxes = {{'show', 'Show'}, {'hide', 'Hide'}},
+	tutorialspeedrun = {{'enabled', 'On'}, {'disabled', 'Off'}},
+	tutorialclearprogress = {{'ready', ''}, {'cleared', 'Cleared'}},
+}
+
+-- Value labels from the profile's section; rebuilt per profile.
 function dojo.f_menuValueNames()
-local pmv = f_pauseMenuValues()
-
-menu.t_valuename.tutorialadvancement = {
-	{itemname = "autoadvance", displayname = pmv.tutorialadvancement_autoadvance or "Auto-Advance"},
-	{itemname = "repeat", displayname = pmv.tutorialadvancement_repeat or "Repeat"}
-}
-menu.t_valuename.tutorialresetonsuccess = {
-	{itemname = "enabled", displayname = pmv.tutorialresetonsuccess_enabled or "Yes"},
-	{itemname = "disabled", displayname = pmv.tutorialresetonsuccess_disabled or "No"}
-}
-menu.t_valuename.tutoriallayout = {
-	{itemname = "vertical", displayname = pmv.tutoriallayout_vertical or "Vertical"},
-	{itemname = "horizontal", displayname = pmv.tutoriallayout_horizontal or "Horizontal"}
-}
-menu.t_valuename.tutorialhints = {
-	{itemname = "show", displayname = pmv.tutorialhints_show or "Show"},
-	{itemname = "hide", displayname = pmv.tutorialhints_hide or "Hide"}
-}
-menu.t_valuename.tutorialtextboxes = {
-	{itemname = "show", displayname = pmv.tutorialtextboxes_show or "Show"},
-	{itemname = "hide", displayname = pmv.tutorialtextboxes_hide or "Hide"}
-}
-menu.t_valuename.tutorialspeedrun = {
-	{itemname = "enabled", displayname = pmv.tutorialspeedrun_enabled or "On"},
-	{itemname = "disabled", displayname = pmv.tutorialspeedrun_disabled or "Off"}
-}
--- The row reads "Cleared" after clearing, until the menu resets.
-menu.t_valuename.tutorialclearprogress = {
-	{itemname = "ready", displayname = pmv.tutorialclearprogress_ready or ""},
-	{itemname = "cleared", displayname = pmv.tutorialclearprogress_cleared or "Cleared"}
-}
+	local sec = dojo.f_pauseSec(true)
+	local names = sec ~= nil and type(sec.menu) == 'table' and sec.menu.valuename or {}
+	for row, values in pairs(t_rowValues) do
+		menu.t_valuename[row] = {}
+		for i, v in ipairs(values) do
+			menu.t_valuename[row][i] = {itemname = v[1], displayname = names[row .. '_' .. v[1]] or v[2]}
+		end
+	end
 end
-dojo.f_menuValueNames()
+
+-- Redraw the value shown on the named rows after it changed.
+local function f_refreshVardisplay(names)
+	for _, v in ipairs(menu.t_vardisplayPointers) do
+		if names[v.itemname] then
+			v.vardisplay = menu.f_vardisplay(v.itemname)
+		end
+	end
+end
+
+-- Leaves the pause menu the way picking a lesson from the list does.
+local function f_leavePause()
+	menu.currentMenu[1] = menu.currentMenu[2]
+	menu.pauseExitDelay = gameOption('Input.PauseExitDelay')
+end
+
 -- Jump to a lesson and leave the pause menu; the fade repositions the pair.
 function dojo.f_gotoLesson(index, keepTimer, noMenu)
-	if dojo.data == nil or not dojo.data.initialized or dojo.data.lessons[index] == nil then
+	if dojo.data == nil or dojo.data.lessons[index] == nil then
 		return true
 	end
 	-- Next / Previous can't enter a locked lesson; a speedrun is exempt.
 	if not keepTimer and dojo.f_isLocked(index) then
 		return true
 	end
-	-- Going anywhere else ends a demo first, so the player always gets their controller back.
-	-- Demonstrations-only keeps P1 shielded: the next demo takes it over, or f_shieldTick lets go.
-	if dojo.f_demoActive() then
-		dojo.f_endDemo(false, dojo.f_demoOnly())
+	-- End a demo first (demonstrations-only keeps P1 shielded for the next one).
+	if dojo.demo ~= nil then
+		dojo.f_endDemo(false, dojo.demoOnly)
 	end
-	-- Pages left up would own every frame (f_drawer never runs, so the lesson never starts) and keep the
-	-- select hold on. The new lesson opens its own pages once it starts, unless a demo has marked them seen.
-	if dojo.f_pagesOpen() then
+	-- Close pages left up, or they would own every frame; the new lesson opens its own.
+	if dojo.pages ~= nil then
 		dojo.f_closePages()
 	end
 	dojo.f_stopScript(2)
-	-- Demonstrations-only: the old lesson's dummy settings stop at the fade out, so nothing carries
-	-- through the fade into the next lesson's pages or demo.
-	if dojo.f_demoOnly() then
-		dojo.f_clearDummy()
+	-- Demonstrations-only: stop the old lesson's dummy settings at the fade out.
+	if dojo.demoOnly then
+		dojo.f_dummyIdle(true)
 	end
 	-- Picking a Lesson is what dismisses the select view, wherever it was picked from.
 	if dojo.select ~= nil and dojo.select.open then
 		dojo.select.open = false
 		dojo.f_menuHold(false)
 	end
-	dojo.f_spendState()
-	dojo.data.currentlessonstep = 1
-	dojo.data.currentlessonmicrostep = 1
-	dojo.data.comboCounter = 0
+	-- A fresh attempt at the new lesson: nothing carries over from an earlier one.
+	dojo.f_restartAttempt(index)
 	dojo.data.currentlesson = index
 	dojo.data.successlesson = nil
 	-- Cancel any banner still up so it can't complete the new lesson.
@@ -5623,121 +4358,117 @@ function dojo.f_gotoLesson(index, keepTimer, noMenu)
 	dojo.data.active = false
 	dojo.data.allclear = false
 	if keepTimer then
-		dojo.data.displaytimers.totaltimer = opts.TotalTimer ~= false
+		dojo.data.displaytimers.totaltimer = dojo.profile.opts.TotalTimer ~= false
 	else
 		dojo.data.displaytimers.totaltimer = false
 		dojo.data.runValid = false
 	end
 	dojo.f_armTimers(index, keepTimer)
-	dojo.draw.fadein = dojo.ui.fadein.time
-	dojo.draw.fadeout = dojo.ui.fadeout.time
-	dojo.draw.fade = dojo.draw.fadein + dojo.draw.fadeout
+	dojo.f_startFade()
 	dojo.draw.fadetriggered = true
 	if not noMenu then
-		menu.currentMenu[1] = menu.currentMenu[2]
-		menu.pauseExitDelay = gameOption('Input.PauseExitDelay')
+		f_leavePause()
 	end
 	return false
 end
 
-menu.t_itemname['tutorialadvancement'] = function(t, item, cursorPosY, moveTxt, sec)
-	if dojo.f_speedrunEnabled() then
+-- Show only the root rows this match offers; a speedrun also holds Advancement at Auto-Advance.
+local function f_filterPauseRoot()
+	local root = dojo.profile.rootNode
+	if root == nil or dojo.profile.rootItems == nil then
+		return
+	end
+	local on = dojo.f_speedrunEnabled()
+	local d = dojo.data
+	local l = d ~= nil and type(d.lessons) == 'table' and d.lessons[math.min(d.currentlesson or 1, #d.lessons)] or nil
+	local items = {}
+	for _, item in ipairs(dojo.profile.rootItems) do
+		local name, shown = item.itemname, true
+		if name == 'tutorialrecord' or name == 'tutorialrecorddummy' then
+			shown = dojo.recordEnabled and not dojo.demoOnly
+		elseif name == 'tutoriallist' then
+			shown = not on
+		elseif name == 'tutorialdemo' then
+			shown = not dojo.demoOnly and not on and l ~= nil and l.demoscript ~= ''
+		elseif name == 'tutorialinstructions' then
+			shown = l ~= nil and type(l.pages) == 'table' and #l.pages > 0
+		end
+		if shown then
+			items[#items + 1] = item
+		end
+	end
+	-- Rows changed, so reset the cursor to the top.
+	if #items ~= #(root.items or {}) then
+		root.item = 1
+		root.cursorPosY = 1
+		root.moveTxt = 0
+	end
+	root.items = items
+	if root.item > #items then
+		root.item = #items
+		root.cursorPosY = 1
+		root.moveTxt = 0
+	end
+	if on then
+		menu.tutorialadvancement = 1
+		if d ~= nil then
+			d.autoadvance = true
+		end
+		f_refreshVardisplay({tutorialadvancement = true})
+	end
+end
+
+-- Player Preference rows: applied at once and saved to config.ini.
+local function f_prefRow(t, item, cursorPosY, moveTxt, sec)
+	local name = t.items[item].itemname
+	if name == 'tutorialadvancement' and dojo.f_speedrunEnabled() then
 		-- Repeat would stall a run, so a speedrun holds Advancement at Auto-Advance.
 		return true
 	end
 	local changed, value = menu.f_valueChanged(t.items[item], sec)
-	if changed then
+	if not changed then
+		return true
+	end
+	if name == 'tutorialadvancement' then
 		if dojo.data ~= nil then
-			if value == "autoadvance" then
-				dojo.data.autoadvance = true
-			else
-				dojo.data.autoadvance = false
-			end
+			dojo.data.autoadvance = value == 'autoadvance'
 		end
 		dojo.f_savePref('Advancement', value)
-	end
-	return true
-end
-menu.t_vardisplay['tutorialadvancement'] = function()
-	return menu.t_valuename.tutorialadvancement[menu.tutorialadvancement or 1].displayname
-end
-
-options.t_vardisplay['tutorialadvancement'] = function()
-	return menu.t_valuename.tutorialadvancement[menu.tutorialadvancement or 1].displayname
-end
-
-menu.t_itemname['tutoriallayout'] = function(t, item, cursorPosY, moveTxt, sec)
-	local changed, value = menu.f_valueChanged(t.items[item], sec)
-	if changed then
-		if value == "vertical" then
-			dojo.ui.layout = "vertical"
-		else
-			dojo.ui.layout = "horizontal"
-		end
-		dojo.f_savePref('Layout', dojo.ui.layout)
-	end
-	return true
-end
-menu.t_vardisplay['tutoriallayout'] = function()
-	return menu.t_valuename.tutoriallayout[menu.tutoriallayout or 1].displayname
-end
-
-options.t_vardisplay['tutoriallayout'] = function()
-	return menu.t_valuename.tutoriallayout[menu.tutoriallayout or 1].displayname
-end
-
-menu.t_itemname['tutorialresetonsuccess'] = function(t, item, cursorPosY, moveTxt, sec)
-	local changed, value = menu.f_valueChanged(t.items[item], sec)
-	if changed then
-		if value == "enabled" then
-			dojo.ui.resetonsuccess = true
-		else
-			dojo.ui.resetonsuccess = false
-		end
+	elseif name == 'tutoriallayout' then
+		dojo.ui.layout = value
+		dojo.f_savePref('Layout', value)
+	elseif name == 'tutorialresetonsuccess' then
+		dojo.ui.resetonsuccess = value == 'enabled'
 		dojo.f_savePref('ResetOnSuccess', dojo.ui.resetonsuccess)
-	end
-	return true
-end
-menu.t_vardisplay['tutorialresetonsuccess'] = function()
-	return menu.t_valuename.tutorialresetonsuccess[menu.tutorialresetonsuccess or 1].displayname
-end
-
-options.t_vardisplay['tutorialresetonsuccess'] = function()
-	return menu.t_valuename.tutorialresetonsuccess[menu.tutorialresetonsuccess or 1].displayname
-end
-
-menu.t_itemname['tutorialhints'] = function(t, item, cursorPosY, moveTxt, sec)
-	local changed, value = menu.f_valueChanged(t.items[item], sec)
-	if changed then
+	elseif name == 'tutorialhints' then
 		dojo.f_savePref('Hints', value == 'show')
+	elseif name == 'tutorialtextboxes' then
+		dojo.ui.textbox.visible = value == 'show'
+		dojo.f_savePref('Textboxes', value)
 	end
 	return true
 end
-menu.t_vardisplay['tutorialhints'] = function()
-	return menu.t_valuename.tutorialhints[menu.tutorialhints or 1].displayname
-end
-options.t_vardisplay['tutorialhints'] = function()
-	return menu.t_valuename.tutorialhints[menu.tutorialhints or 1].displayname
-end
-
--- Leaves the pause menu the way picking a lesson from the list does.
-local function f_leavePause()
-	menu.currentMenu[1] = menu.currentMenu[2]
-	menu.pauseExitDelay = gameOption('Input.PauseExitDelay')
+for _, name in ipairs({'tutorialadvancement', 'tutoriallayout', 'tutorialresetonsuccess', 'tutorialhints', 'tutorialtextboxes'}) do
+	menu.t_itemname[name] = f_prefRow
+	-- The options screen reads its own table, so the value shows there as well.
+	local function f_show()
+		return menu.t_valuename[name][menu[name] or 1].displayname
+	end
+	menu.t_vardisplay[name] = f_show
+	options.t_vardisplay[name] = f_show
 end
 
 -- Show Instructions: the current lesson's pages again, over the match.
 menu.t_itemname['tutorialinstructions'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and dojo.data.initialized then
-		-- End any demo so the pages get the controller back: P1 is remapped away for a demo, and the
-		-- pages read P1's input. Demonstrations-only restarts its demo on close; otherwise the lesson
-		-- starts over for the player once the pages close.
+	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil then
+		-- End any demo so the pages get P1's input back (demonstrations-only keeps P1 shielded,
+		-- the pages reading through the watcher, and restarts the demo on close).
 		local l = dojo.data.lessons[dojo.data.currentlesson]
-		if dojo.f_demoActive() and l ~= nil and type(l.pages) == 'table' and #l.pages > 0 then
-			dojo.f_endDemo(not dojo.f_demoOnly())
-			-- Demonstrations-only: the dummy waits out the pages too, and starts again with the demo.
-			if dojo.f_demoOnly() then
-				dojo.f_clearDummy()
+		if dojo.demo ~= nil and l ~= nil and type(l.pages) == 'table' and #l.pages > 0 then
+			dojo.f_endDemo(not dojo.demoOnly, dojo.demoOnly)
+			-- Demonstrations-only: the dummy waits out the pages too.
+			if dojo.demoOnly then
+				dojo.f_dummyIdle(true)
 			end
 		end
 		if dojo.f_openPages(dojo.data.currentlesson) then
@@ -5751,11 +4482,12 @@ menu.t_itemname['tutorialinstructions'] = function(t, item, cursorPosY, moveTxt,
 	return true
 end
 
--- Watch Demo: the CPU plays the lesson's lesson.demoscript. Not during a speedrun, which it would void.
+-- Watch Demo: the CPU plays lesson.demoscript (not during a speedrun).
 menu.t_itemname['tutorialdemo'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and dojo.data.initialized then
+	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil then
 		local ct_ = math.min(dojo.data.currentlesson, #dojo.data.lessons)
-		if not dojo.f_speedrunEnabled() and not dojo.f_demoActive() and dojo.f_hasDemo(ct_) and dojo.f_startDemo(ct_) then
+		local l = dojo.data.lessons[ct_]
+		if not dojo.f_speedrunEnabled() and dojo.demo == nil and l ~= nil and l.demoscript ~= '' and dojo.f_startDemo(ct_) then
 			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
 			f_leavePause()
 		else
@@ -5765,71 +4497,58 @@ menu.t_itemname['tutorialdemo'] = function(t, item, cursorPosY, moveTxt, sec)
 	return true
 end
 
--- Record Demo: see dojo.f_recordTick. Not offered unless RecordDemo is on.
-menu.t_itemname['tutorialrecord'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.recordEnabled and dojo.data ~= nil and not dojo.f_demoActive() then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		dojo.f_startRecording(1)
-		f_leavePause()
-	end
-	return true
-end
-
--- Record Dummy: the same for P2, played on the author's controller; see dojo.f_startRecording.
-menu.t_itemname['tutorialrecorddummy'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.recordEnabled and dojo.data ~= nil and not dojo.f_demoActive() then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		dojo.f_startRecording(2)
-		f_leavePause()
-	end
-	return true
-end
-
--- Restart Lesson: back to its first step and its start positions, repetitions and pages included.
-menu.t_itemname['tutorialrestart'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and #dojo.data.lessons > 0 then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		return dojo.f_gotoLesson(math.min(dojo.data.currentlesson, #dojo.data.lessons))
-	end
-	return true
-end
-
-menu.t_itemname['tutorialtextboxes'] = function(t, item, cursorPosY, moveTxt, sec)
-	local changed, value = menu.f_valueChanged(t.items[item], sec)
-	if changed then
-		dojo.ui.textbox.visible = value == "show"
-		dojo.f_savePref('Textboxes', value)
-	end
-	return true
-end
-menu.t_vardisplay['tutorialtextboxes'] = function()
-	return menu.t_valuename.tutorialtextboxes[menu.tutorialtextboxes or 1].displayname
-end
-
-options.t_vardisplay['tutorialtextboxes'] = function()
-	return menu.t_valuename.tutorialtextboxes[menu.tutorialtextboxes or 1].displayname
-end
-
-
-menu.t_itemname['tutorialspeedrun'] = function(t, item, cursorPosY, moveTxt, sec)
-	-- No speedrun across P1 changes or in demonstrations-only.
-	if dojo.f_speedrunSpansChars() or dojo.f_demoOnly() then
+-- Record Demo (P1) and Record Dummy (P2); offered only with RecordDemo on.
+for name, pn in pairs({tutorialrecord = 1, tutorialrecorddummy = 2}) do
+	menu.t_itemname[name] = function(t, item, cursorPosY, moveTxt, sec)
+		if getInput(-1, sec.menu.done.key) and dojo.recordEnabled and dojo.data ~= nil and dojo.demo == nil then
+			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
+			dojo.f_startRecording(pn)
+			f_leavePause()
+		end
 		return true
+	end
+end
+
+-- Restart, Next and Previous lesson, wrapping round.
+for name, step in pairs({tutorialrestart = 0, tutorialnext = 1, tutorialprevious = -1}) do
+	menu.t_itemname[name] = function(t, item, cursorPosY, moveTxt, sec)
+		if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and #dojo.data.lessons > 0 then
+			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
+			local n, cur = #dojo.data.lessons, dojo.data.currentlesson
+			if step == 0 then
+				-- Past the last lesson (all clear), Restart means the last one.
+				cur = math.min(cur, n)
+			end
+			return dojo.f_gotoLesson((cur - 1 + step) % n + 1)
+		end
+		return true
+	end
+end
+
+-- Speedrun: on starts a run at once; not in demonstrations-only or a mixed-cast Game Tutorial.
+menu.t_itemname['tutorialspeedrun'] = function(t, item, cursorPosY, moveTxt, sec)
+	if dojo.demoOnly then
+		return true
+	end
+	if dojo.track == 'game' then
+		local p1, p2, stage = nil, nil, nil
+		for i, l in ipairs(dojo.f_lessonsFor(nil)) do
+			local a, b, c = dojo.f_gameCast(l)
+			if i == 1 then
+				p1, p2, stage = a, b, c
+			elseif a ~= p1 or b ~= p2 or c ~= stage then
+				return true
+			end
+		end
 	end
 	local changed, value = menu.f_valueChanged(t.items[item], sec)
 	if changed then
 		menu.tutorialspeedrun = value == "enabled" and 1 or 2
-		dojo.f_applySpeedrun()
-		for _, v in ipairs(menu.t_vardisplayPointers) do
-			if v.itemname == 'tutorialspeedrun' then
-				v.vardisplay = menu.f_vardisplay('tutorialspeedrun')
-			end
-		end
+		f_filterPauseRoot()
+		f_refreshVardisplay({tutorialspeedrun = true})
 		if value == "enabled" then
 			dojo.f_startSpeedrun()
-			-- Leave the menu the way picking a Lesson does: the run starts now.
-			menu.currentMenu[1] = menu.currentMenu[2]
-			menu.pauseExitDelay = gameOption('Input.PauseExitDelay')
+			f_leavePause()
 			return false
 		end
 	end
@@ -5838,16 +4557,16 @@ end
 -- On/Off plus the character's best run, if any.
 local function f_speedrunVardisplay()
 	local label = menu.t_valuename.tutorialspeedrun[menu.tutorialspeedrun or 2].displayname
-	local rec = dojo.f_speedrunRecord()
+	local rec = dojo.f_record(nil)
 	if rec ~= nil and rec.besttime ~= nil then
-		local m, s, x = f_timeConvert(rec.besttime)
-		label = label .. '  ' .. m .. ':' .. s .. ':' .. x
+		label = label .. '  ' .. f_clock(rec.besttime)
 	end
 	return label
 end
 menu.t_vardisplay['tutorialspeedrun'] = f_speedrunVardisplay
 options.t_vardisplay['tutorialspeedrun'] = f_speedrunVardisplay
 
+-- Clear Progress (all) and Clear Character Progress (P1's), each behind a Yes / No confirm.
 local t_clears = {
 	{
 		row = 'tutorialclearprogress',
@@ -5855,7 +4574,9 @@ local t_clears = {
 		yes = 'Yes, Erase Everything',
 		no = 'No',
 		run = function()
-			dojo.f_clearProgress()
+			dojo.profile.progress = dojo.f_loadProgress(dojo.profile, true)
+			f_saveProgress()
+			dojo.selectDirty = true
 			return true
 		end,
 	},
@@ -5866,7 +4587,14 @@ local t_clears = {
 		no = 'No',
 		-- P1's character; nothing to acknowledge when it can't be resolved.
 		run = function()
-			return dojo.f_clearCharProgress()
+			local key = dojo.f_charKey()
+			if key == nil then
+				return false
+			end
+			dojo.profile.progress.chars[key] = nil
+			f_saveProgress()
+			dojo.selectDirty = true
+			return true
 		end,
 	},
 }
@@ -5884,11 +4612,7 @@ for _, c in ipairs(t_clears) do
 			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
 			if c.run() then
 				menu[c.row] = 2
-				for _, v in ipairs(menu.t_vardisplayPointers) do
-					if v.itemname == c.row or v.itemname == c.confirm then
-						v.vardisplay = menu.f_vardisplay(v.itemname)
-					end
-				end
+				f_refreshVardisplay({[c.row] = true, [c.confirm] = true})
 			end
 		end
 		-- Stay on the row so "Cleared" is visible.
@@ -5896,6 +4620,7 @@ for _, c in ipairs(t_clears) do
 	end
 end
 
+-- A clear row's submenu, left empty in the section, gets its Yes / No rows.
 local function f_fillClearConfirm(tbl)
 	if type(tbl) ~= 'table' or type(tbl.submenu) ~= 'table' then
 		return
@@ -5918,7 +4643,7 @@ end
 local f_menuInit = menu.f_init
 function menu.f_init(...)
 	if dojo.f_inMode() then
-		dojo.f_applySpeedrun()
+		f_filterPauseRoot()
 	end
 	if f_menuInit ~= nil then
 		return f_menuInit(...)
@@ -5935,67 +4660,19 @@ function menu.f_start(...)
 	end
 end
 
-menu.t_itemname['tutorialnext'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and #dojo.data.lessons > 0 then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		return dojo.f_gotoLesson(dojo.data.currentlesson % #dojo.data.lessons + 1)
-	end
-	return true
-end
-
-menu.t_itemname['tutorialprevious'] = function(t, item, cursorPosY, moveTxt, sec)
-	if getInput(-1, sec.menu.done.key) and dojo.data ~= nil and #dojo.data.lessons > 0 then
-		sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-		return dojo.f_gotoLesson((dojo.data.currentlesson - 2) % #dojo.data.lessons + 1)
-	end
-	return true
-end
-
-local t_prefItems = {
-	tutorialadvancement = true,
-	tutorialresetonsuccess = true,
-	tutoriallayout = true,
-	tutorialtextboxes = true,
-	tutorialhints = true,
-	tutorialspeedrun = true,
-	tutorialclearprogress = true,
-	tutorialclearconfirm = true,
-	tutorialclearcharprogress = true,
-	tutorialclearcharconfirm = true,
-}
-
-function menu.f_dojoReset()
-	if tostring(opts.Advancement or 'autoadvance'):lower() == 'autoadvance' then
-		menu.tutorialadvancement = 1
-	else
-		menu.tutorialadvancement = 2
-	end
-	if dojo.ui.resetonsuccess == true then
-		menu.tutorialresetonsuccess = 1
-	else
-		menu.tutorialresetonsuccess = 2
-	end
-	if dojo.ui.layout == "vertical" then
-		menu.tutoriallayout = 1
-	else
-		menu.tutoriallayout = 2
-	end
-	if (opts.Textboxes ~= nil and tostring(opts.Textboxes):lower() ~= "hide")
-		or (opts.Textboxes == nil and dojo.ui.textbox.visible == true) then
-		menu.tutorialtextboxes = 1
-	else
-		menu.tutorialtextboxes = 2
-	end
-	menu.tutorialhints = dojo.f_hintsOn() and 1 or 2
-	-- "Cleared" doesn't carry into the next match.
+-- First fight frame: reset rows to the preferences, filter the root rows and rest the dummy.
+function dojo.f_resetPauseMenu()
+	menu.tutorialadvancement = tostring(dojo.profile.opts.Advancement or 'autoadvance'):lower() == 'autoadvance' and 1 or 2
+	menu.tutorialresetonsuccess = dojo.ui.resetonsuccess == true and 1 or 2
+	menu.tutoriallayout = dojo.ui.layout == 'vertical' and 1 or 2
+	menu.tutorialtextboxes = dojo.ui.textbox.visible == true and 1 or 2
+	menu.tutorialhints = f_bool(dojo.profile.opts.Hints, true) and 1 or 2
 	menu.tutorialclearprogress = 1
 	menu.tutorialclearcharprogress = 1
-	for _, v in ipairs(menu.t_vardisplayPointers) do
-		if t_prefItems[v.itemname] then
-			v.vardisplay = menu.f_vardisplay(v.itemname)
-		end
-	end
-	dojo.f_applySpeedrun()
+	f_refreshVardisplay({tutorialadvancement = true, tutorialresetonsuccess = true, tutoriallayout = true,
+		tutorialtextboxes = true, tutorialhints = true, tutorialspeedrun = true, tutorialclearprogress = true,
+		tutorialclearconfirm = true, tutorialclearcharprogress = true, tutorialclearcharconfirm = true})
+	f_filterPauseRoot()
 	player(2)
 	setAILevel(0)
 	mapSet('_iksys_dojoDummyControl', 0)
@@ -6010,523 +4687,25 @@ function menu.f_dojoReset()
 	mapSet('_iksys_dojoSetLife', lifeMax())
 end
 
---;===========================================================
---; dojo.lua
---;===========================================================
-
---;===========================================================
---; Lesson files
---;===========================================================
--- Lesson files: [Lesson, name] (or [TrialDef, name]) sections; trial* keys alias lesson*.
-
--- Language-suffixed keys, resolved at file end.
-local t_multilingual = {
-	['lesson.textbox'] = true,
-	['lesson.hint'] = true,
-}
-
--- lesson.* keys holding a whole number of frames (or a count), 0 or more.
-local t_lessonCounts = {
-	dummyjumpdelay = 'jumpdelay',
-	dummybuttondelay = 'buttondelay',
-	['repeat'] = 'reps',
-	hintafter = 'hintafter',
-	demoafter = 'demoafter',
-	dummyscriptdelay = 'dummyscriptdelay',
-}
-
--- lessonstep.X.* list fields: commas separate microsteps. The id lists also take '|' alternatives.
-local t_stepIdLists = {stateno = true, animno = true, projid = true, p2stateno = true}
-local t_stepNumLists = {hitcount = true, validfortickcount = true}
-local t_stepBoolLists = {isthrow = true, iscounterhit = true, ishelper = true, isproj = true, isguarded = true}
-local t_guardValues = {any = true, high = true, low = true, air = true}
-
--- Chapter id: name folded to a dojo.def key; structural names get a trailing underscore.
-local t_reservedCats = {all = true, other = true, text = true, bg = true, active = true, selected = true,
-	overlay = true, locked = true, value = true, spacing = true, offset = true}
-function dojo.f_chapterId(name)
-	local id = tostring(name or ''):lower():gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
-	if id ~= '' and t_reservedCats[id] then
-		id = id .. '_'
-	end
-	return id
-end
-
--- Display names for chapter ids, filled as files are read; the select header looks names up here.
-dojo.chapterNames = dojo.chapterNames or {}
-
-local function f_newLesson(name)
-	return {
-		name = name,
-		dummymode = "stand",
-		guardmode = "none",
-		buttonjam = "none",
-		buttondelay = nil, -- resolved per mode when the Lesson starts
-		jumpdelay = dojo.jumpDelayDefault,
-		active = false,
-		complete = false,
-		p1life = -1,
-		p2life = -1,
-		playerpos = nil,
-		dummypos = nil,
-		playerposoffset = {0,0},
-		dummyposoffset = {0,0},
-		showforvar = {nil},
-		showforval = {nil},
-		elapsedtime = 0,
-		textbox = "",
-		starttick = roundTime()+1,
-		steps = {},
-		-- Tutorial Mode additions
-		chapter = "",
-		showforchars = nil, -- set of lowercase names / folders / def paths; nil = everyone
-		playerchar = nil, -- game-wide lessons: P1 forced in the Game Tutorial (select.def spelling)
-		dummychar = nil,  -- game-wide lessons: P2 forced in the Game Tutorial (select.def spelling)
-		stage = nil, -- game-wide lessons: stage forced in the Game Tutorial (select.def spelling)
-		reps = 1,        -- clears needed (lesson.repeat)
-		repsdone = 0,
-		hint = "",
-		hintafter = 0,   -- failures before the hint shows; 0 = shown from the start
-		demoafter = 0,   -- failures before the demo is offered; 0 = never offered
-		fails = 0,
-		demoscript = "",
-		dummyscript = "",
-		dummyscriptloop = false,
-		dummyscriptdelay = 0,
-		pages = {},
-	}
-end
-
-local function f_newStep()
-	return {
-		numofmicrosteps = 1,
-		text = "",
-		glyphs = "",
-		stateno = {},
-		animno = {},
-		projid = {},
-		p2stateno = {},
-		hitcount = {},
-		stephitscount = {},
-		comboCountonstep = {},
-		isthrow = {},
-		ishelper = {},
-		isproj = {},
-		iscounterhit = {},
-		isguarded = {},
-		guard = {},
-		validfortickcount = {},
-		validforvar = {},
-		validforval = {},
-		glyphline = {
-			vertical = {glyph = {}, pos = {}, width = {}, alignOffset = {}, lengthOffset = {}, scale = {}},
-			horizontal = {glyph = {}, pos = {}, width = {}, alignOffset = {}, lengthOffset = {}, scale = {}},
-		},
-	}
-end
-
--- Fill microstep defaults once the step is read; the count comes from the id lists.
-local function f_finishStep(step)
-	local n = math.max(1, #step.stateno, #step.animno, #step.projid, #step.p2stateno, #step.guard)
-	step.numofmicrosteps = n
-	for k = 1, n, 1 do
-		if step.stephitscount[k] == nil then step.stephitscount[k] = 0 end
-		if step.comboCountonstep[k] == nil then step.comboCountonstep[k] = 0 end
-		if step.hitcount[k] == nil then step.hitcount[k] = 1 end
-		for f in pairs(t_stepBoolLists) do
-			if step[f][k] == nil then step[f][k] = false end
-		end
-	end
-end
-
--- '1, 2|3' -> {{1}, {2, 3}}
-local function f_idList(v)
-	local t = main.f_strsplit(',', (v:gsub('%s+', '')))
-	for k = 1, #t, 1 do
-		t[k] = f_str2number(main.f_strsplit('|', t[k]))
-	end
-	return t
-end
-
-local function f_numList(v)
-	return f_str2number(main.f_strsplit(',', (v:gsub('%s+', ''))))
-end
-
-local function f_boolList(v)
-	return f_str2boolean(main.f_strsplit(',', (v:gsub('%s+', ''))))
-end
-
--- Picks the text for the configured language: .<lang>, then .en, then the bare key.
-local function f_pickLang(cands, lang)
-	if cands == nil then
-		return nil
-	end
-	return cands[lang] or cands.en or cands['']
-end
-
--- Parse a lesson file; returns {lessons} or nil. Gating comes from config.ini's [Gating], by source.
-function dojo.f_parseFile(path, track, label)
-	local ok, src = pcall(loadText, path)
-	if not ok or type(src) ~= 'string' then
-		print('Dojo: could not read lesson file ' .. tostring(path) .. '.')
-		return nil
-	end
-	label = label or path
-	local lang = tostring(gameOption('Config.Language') or 'en'):lower()
-	local function warn(msg)
-		print('Dojo: ' .. label .. ' - ' .. msg)
-	end
-
-	local out = {lessons = {}}
-	local section = nil      -- 'lesson' | 'unknown'
-	local lesson = nil       -- the lesson being read
-	local ml = nil           -- multilingual candidates for the current lesson: ml[key][suffix]
-	local steps = nil        -- sparse steps of the current lesson, keyed by number
-	local pageml = nil       -- page candidates: pageml[n][field][suffix]
-	local names = {}         -- dupe counter, for progress keys
-
-	local function closeSection()
-		if section == 'lesson' and lesson ~= nil then
-			lesson.textbox = f_pickLang(ml['lesson.textbox'], lang) or ''
-			lesson.hint = f_pickLang(ml['lesson.hint'], lang) or ''
-			-- Steps may be written in any order; they are numbered 1..n and a gap is reported.
-			local max = 0
-			for n in pairs(steps) do
-				if n > max then max = n end
-			end
-			for n = 1, max, 1 do
-				local s = steps[n]
-				if s == nil then
-					warn('"' .. lesson.name .. '" has no step.' .. n .. '; the steps after it are numbered down.')
-				else
-					s.step.text = f_pickLang(s.text, lang) or ''
-					f_finishStep(s.step)
-					lesson.steps[#lesson.steps + 1] = s.step
-				end
-			end
-			local pmax = 0
-			for n in pairs(pageml) do
-				if n > pmax then pmax = n end
-			end
-			for n = 1, pmax, 1 do
-				local p = pageml[n]
-				if p ~= nil then
-					lesson.pages[#lesson.pages + 1] = {
-						title = f_pickLang(p.title, lang) or '',
-						text = f_pickLang(p.text, lang) or '',
-						portrait = p.portrait, -- spr / anim / source of its own, each nil when the def's is used
-						snd = p.snd,
-					}
-				end
-			end
-			-- Input scripts are read now, so a typo is reported at load rather than when played.
-			for _, f in ipairs({'demoscript', 'dummyscript'}) do
-				if lesson[f] ~= '' then
-					local frames, why = dojo.f_parseScript(lesson[f])
-					if frames == nil then
-						warn('"' .. lesson.name .. '" has an unreadable ' .. f .. ' (' .. why .. '); it is ignored.')
-						lesson[f] = ''
-					else
-						lesson[f == 'demoscript' and 'demoframes' or 'dummyframes'] = frames
-					end
-				end
-			end
-			if #lesson.steps == 0 then
-				warn('"' .. lesson.name .. '" has no steps and is skipped.')
-			else
-				names[lesson.name] = (names[lesson.name] or 0) + 1
-				lesson.key = lesson.name
-				if names[lesson.name] > 1 then
-					lesson.key = lesson.name .. ' #' .. names[lesson.name]
-				end
-				lesson.track = track
-				lesson.file = path:gsub('\\', '/'):lower()
-				out.lessons[#out.lessons + 1] = lesson
-			end
-		end
-		section, lesson, ml, steps, pageml = nil, nil, nil, nil, nil
-	end
-
-	local lineno = 0
-	for line in src:gmatch("([^\r\n]*)\r?\n?") do
-		lineno = lineno + 1
-		line = line:gsub('%s*;.*$', '')
-		local head = line:match('^%s*%[(.-)%]%s*$')
-		if head ~= nil then
-			closeSection()
-			local kind, name = head:match('^%s*([^,]-)%s*,%s*(.-)%s*$')
-			if kind == nil then
-				kind, name = head:match('^%s*(.-)%s*$'), ''
-			end
-			kind = kind:lower()
-			ml, steps, pageml = {}, {}, {}
-			if kind == 'lesson' or kind == 'trialdef' then
-				section = 'lesson'
-				if name == '' then
-					name = (dojo.profile.id == 'trials' and 'Trial ' or 'Lesson ') .. tostring(#out.lessons + 1)
-				end
-				lesson = f_newLesson(name)
-			elseif kind == 'chapter' then
-				section = 'unknown'
-				warn('[Chapter] sections are no longer read (line ' .. lineno .. '); a chapter is named by chapter = on its entries.')
-			elseif kind == 'tutorial' then
-				section = 'unknown'
-				warn('[Tutorial] sections are no longer read (line ' .. lineno .. '); gating is set in config.ini [Gating].')
-			else
-				section = 'unknown'
-				warn('unknown section [' .. head .. '] on line ' .. lineno .. '; its keys are ignored.')
-			end
-		elseif line:find('=') then
-			local key = line:match('^%s*(.-)%s*=') :lower()
-			local raw = line:match('=%s*(.-)%s*$') or ''
-			local val = raw:lower()
-			-- Short form (hint, page.1.text, step.1.stateno) and the old prefixed ones read the same; the
-			-- parser below works on the prefixed names, so short keys are expanded here.
-			local written = key
-			key = key:gsub('^trialstep%.', 'lessonstep.'):gsub('^trial%.', 'lesson.'):gsub('^step%.', 'lessonstep.')
-			if section == 'lesson' and not key:find('^lesson%.') and not key:find('^lessonstep%.') then
-				key = 'lesson.' .. key
-			end
-			if section == 'lesson' then
-				local sn, field = key:match('^lessonstep%.(%d+)%.(.+)$')
-				local pn, pfield = key:match('^lesson%.page%.(%d+)%.(.+)$')
-				if sn ~= nil then
-					sn = tonumber(sn)
-					steps[sn] = steps[sn] or {step = f_newStep(), text = {}}
-					local s = steps[sn]
-					local step = s.step
-					local tsuffix = field == 'text' and '' or field:match('^text%.(%a%a%a?)$')
-					if tsuffix ~= nil then
-						s.text[tsuffix] = raw
-					elseif raw:gsub('%s+', '') == '' then
-						-- declared but empty: leave the default
-					elseif field == 'glyphs' then
-						step.glyphs = raw
-					elseif t_stepIdLists[field] then
-						step[field] = f_idList(val)
-					elseif t_stepNumLists[field] then
-						step[field] = f_numList(val)
-					elseif t_stepBoolLists[field] then
-						step[field] = f_boolList(val)
-					elseif field == 'guard' then
-						step.guard = main.f_strsplit(',', (val:gsub('%s+', '')))
-						for k, g in ipairs(step.guard) do
-							if not t_guardValues[g] then
-								warn('"' .. lesson.name .. '" step.' .. sn .. '.guard has an unknown value (' .. g .. '); expected any, high, low or air.')
-								step.guard[k] = 'any'
-							end
-						end
-					elseif field == 'validforvarvalpairs' then
-						local pairs_ = f_numList(val)
-						step.validforvar, step.validforval = {}, {}
-						for k = 1, #pairs_ - 1, 2 do
-							step.validforvar[#step.validforvar + 1] = pairs_[k]
-							step.validforval[#step.validforval + 1] = pairs_[k + 1]
-						end
-					else
-						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
-					end
-				elseif pn ~= nil then
-					pn = tonumber(pn)
-					pageml[pn] = pageml[pn] or {title = {}, text = {}, portrait = {}}
-					local pg = pageml[pn]
-					local f, suffix = pfield:match('^(%a+)%.?(%a*)$')
-					if f == 'title' or f == 'text' then
-						pg[f][suffix or ''] = raw
-					elseif pfield == 'portrait.spr' or pfield == 'snd' then
-						-- g,n. -1 turns it off for this page, where the def would otherwise supply one.
-						local nums = f_numList(val)
-						if tonumber(nums[1]) ~= nil then
-							local v = {nums[1], tonumber(nums[2]) or 0}
-							if pfield == 'snd' then pg.snd = v else pg.portrait.spr = v end
-						elseif val ~= '' then
-							warn('"' .. lesson.name .. '" has an invalid ' .. written .. ' (' .. val .. '). Expected group, number.')
-						end
-					elseif pfield == 'portrait.anim' then
-						if tonumber(val) ~= nil then
-							pg.portrait.anim = tonumber(val)
-						elseif val ~= '' then
-							warn('"' .. lesson.name .. '" has an invalid ' .. written .. ' (' .. val .. '). Expected an action number.')
-						end
-					elseif pfield == 'portrait.source' then
-						local v = val:gsub('"', '')
-						if v == 'system' or v == 'char' then
-							pg.portrait.source = v
-						elseif v ~= '' then
-							warn('"' .. lesson.name .. '" has an unknown ' .. written .. ' (' .. v .. '); expected system or char.')
-						end
-					else
-						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
-					end
-				else
-					local base, suffix = key, ''
-					if not t_multilingual[key] then
-						base, suffix = key:match('^(.-)%.(%a%a%a?)$')
-					end
-					local f = key:match('^lesson%.(.+)$')
-					if base ~= nil and t_multilingual[base] then
-						ml[base] = ml[base] or {}
-						ml[base][suffix] = raw
-					elseif f == nil then
-						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
-					elseif f == 'difficulty' then
-						warn('"' .. lesson.name .. '" sets difficulty, which is no longer read; group lessons with chapter = instead.')
-					elseif f == 'chapter' then
-						lesson.chapter = dojo.f_chapterId(raw)
-						if lesson.chapter ~= '' and dojo.chapterNames[lesson.chapter] == nil then
-							dojo.chapterNames[lesson.chapter] = raw
-						end
-					elseif f == 'showforchars' or f == 'chars' then -- chars: the old name
-						lesson.showforchars = {}
-						for _, c in ipairs(main.f_strsplit(',', val)) do
-							c = c:gsub('\\', '/'):match('^%s*(.-)%s*$')
-							if c ~= '' then lesson.showforchars[c] = true end
-						end
-					elseif f == 'playerchar' then
-						-- Game-wide lessons only: in a character's file P1 is that character already.
-						if track ~= 'system' then
-							warn('"' .. lesson.name .. '" sets playerchar, which only game-wide lessons take; it is ignored.')
-						elseif val ~= '' then
-							lesson.playerchar = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
-						end
-					elseif f == 'dummychar' then
-						-- Game-wide lessons only, like playerchar: only the Game Tutorial can reload the match for it.
-						if track ~= 'system' then
-							warn('"' .. lesson.name .. '" sets dummychar, which only game-wide lessons take; it is ignored.')
-						elseif val ~= '' then
-							lesson.dummychar = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
-						end
-					elseif f == 'stage' then
-						-- Game-wide lessons only, like dummychar: only the Game Tutorial can reload the match for it.
-						if track ~= 'system' then
-							warn('"' .. lesson.name .. '" sets stage, which only game-wide lessons take; it is ignored.')
-						elseif val ~= '' then
-							lesson.stage = raw:gsub('\\', '/'):match('^%s*(.-)%s*$')
-						end
-					elseif f == 'dummymode' then
-						lesson.dummymode = val
-					elseif f == 'guardmode' then
-						lesson.guardmode = val
-						if dojo.t_guardMode[val] == nil then
-							warn('"' .. lesson.name .. '" has an unknown guardmode (' .. val .. '); expected none, auto, afterhit or random.')
-						end
-					elseif f == 'dummybuttonjam' then
-						lesson.buttonjam = val
-					elseif t_lessonCounts[f] then
-						local n = tonumber(val)
-						if n ~= nil and n >= 0 and n == math.floor(n) then
-							lesson[t_lessonCounts[f]] = n
-						elseif val ~= '' then
-							warn('"' .. lesson.name .. '" has an invalid ' .. f .. ' (' .. val .. '). Expected a whole number, 0 or more.')
-						end
-					elseif f == 'playerlife' then
-						lesson.p1life = tonumber(val)
-					elseif f == 'dummylife' then
-						lesson.p2life = tonumber(val)
-					elseif f == 'playerposoffset' or f == 'dummyposoffset' then
-						if val:gsub('%s+', '') ~= '' then
-							lesson[f] = f_numList(val)
-						end
-					elseif f == 'playerpos' or f == 'dummypos' then
-						lesson[f] = val
-					elseif f == 'showforvarvalpairs' or f == 'showvarvalpairs' then
-						local temp = main.f_strsplit(',', (val:gsub('%s+', '')))
-						lesson.showforvar = {}
-						lesson.showforval = {}
-						for k = 1, #temp - 1, 2 do
-							lesson.showforvar[#lesson.showforvar + 1] = tonumber(temp[k])
-							lesson.showforval[#lesson.showforval + 1] = f_str2number(main.f_strsplit('|', temp[k + 1]))
-						end
-					elseif f == 'demoscript' or f == 'dummyscript' then
-						lesson[f] = raw
-					elseif f == 'dummyscriptloop' then
-						lesson.dummyscriptloop = f_bool(val, false)
-					else
-						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
-					end
+--;========== Startup ==========
+-- Loading: legacy renames and value labels, profile builds, lesson files, then hooks and menu entries.
+f_renameLegacyPause(motif.pause_menu ~= nil and motif.pause_menu.trials_pause_menu or nil)
+-- RecordDemo off: drop the Record rows before the engine builds the pause menus from itemname_order.
+if not dojo.recordEnabled and motif.pause_menu ~= nil then
+	for _, p in pairs(dojo.t_profiles) do
+		local sec = motif.pause_menu[p.pauseSection]
+		local order = type(sec) == 'table' and type(sec.menu) == 'table' and sec.menu.itemname_order or nil
+		for i = type(order) == 'table' and #order or 0, 1, -1 do
+			for _, c in ipairs(main.f_strsplit('_', order[i])) do
+				if c == 'tutorialrecord' or c == 'tutorialrecorddummy' then
+					table.remove(order, i)
+					break
 				end
 			end
 		end
 	end
-	closeSection()
-	-- [Gating]: a source that is listed, and not off, opens its files one entry at a time, each locked
-	-- until the one before it is cleared. Character files gate by the profile reading them.
-	local gv = dojo.ini.Gating[track == 'system' and 'SystemTutorial'
-		or (dojo.profile.id == 'trials' and 'Trials' or 'CharacterGuides')]
-	local gated = f_bool(gv, gv ~= nil)
-	for _, l in ipairs(out.lessons) do
-		l.gated = gated
-	end
-	return out
 end
-
---;===========================================================
---; Building and switching profiles
---;===========================================================
--- Build a profile's UI and progress, store them on it, and leave it in force.
-function dojo.f_buildProfile(p)
-	f_loadAssets()
-	dojo.profile = p
-	opts = p.opts
-	local root, lx, ly = f_prepareUI(p)
-	dojo.ui = root
-	ui = root
-	dojo.mtlcx, dojo.mtlcy = lx, ly
-	f_uiMenuDefaults()
-	f_uiStepDefaults()
-	f_uiAnchors()
-	dojo.vislcx = f_vislcx(f_screenAspect())
-	dojo.anchordelta = dojo.vislcx - dojo.mtlcx
-	f_applyAnchors()
-	f_uiElems()
-	f_uiMenuDraw()
-	f_uiTeach()
-	p.ui = {
-		root = root,
-		mtlcx = lx,
-		mtlcy = ly,
-		anchored = t_anchored,
-		elems = t_elems,
-		menuDraw = dojo.menuDraw,
-		teach = dojo.teach,
-		vislcx = dojo.vislcx,
-	}
-	p.progress = dojo.f_loadProgress(p)
-	p.built = true
-end
-
--- Put a built profile in force; its pause menu nodes are cached per profile.
-function dojo.f_useProfile(p)
-	if not p.built then
-		dojo.f_buildProfile(p)
-	end
-	local cur = dojo.profile
-	if cur ~= nil and cur.ui ~= nil then
-		cur.ui.vislcx = dojo.vislcx
-		cur.menuCache = {
-			listTail = dojo.listTail,
-			listLoop = dojo.listLoop,
-			listNode = dojo.listNode,
-			rootItems = dojo.rootItems,
-			rootNode = dojo.rootNode,
-		}
-	end
-	dojo.profile = p
-	opts = p.opts
-	dojo.ui = p.ui.root
-	ui = p.ui.root
-	dojo.mtlcx, dojo.mtlcy = p.ui.mtlcx, p.ui.mtlcy
-	t_anchored, t_elems = p.ui.anchored, p.ui.elems
-	dojo.menuDraw, dojo.teach = p.ui.menuDraw, p.ui.teach
-	dojo.vislcx = p.ui.vislcx
-	dojo.anchordelta = dojo.vislcx - dojo.mtlcx
-	local c = p.menuCache or {}
-	dojo.listTail, dojo.listLoop, dojo.listNode = c.listTail, c.listLoop, c.listNode
-	dojo.rootItems, dojo.rootNode = c.rootItems, c.rootNode
-	-- Drawn with the last profile's font; rebuilt from this one's the first time it is needed.
-	dojo.nodatacounter = nil
-	dojo.f_menuValueNames()
-end
+dojo.f_menuValueNames()
 
 -- Build every enabled profile.
 for _, id in ipairs(dojo.t_profileOrder) do
@@ -6536,7 +4715,7 @@ for _, id in ipairs(dojo.t_profileOrder) do
 	end
 end
 
--- Character tracks: read each char def's <charKey> file; one parser handles both kinds.
+-- Character tracks: read each char def's <charKey> lesson file.
 for _, id in ipairs(dojo.t_profileOrder) do
 	local p = dojo.t_profiles[id]
 	if p.enabled then
@@ -6551,7 +4730,7 @@ for _, id in ipairs(dojo.t_profileOrder) do
 					for line in deffile:gmatch("([^\r\n]*)[\r\n]?") do
 						line = line:gsub('%s*;.*$', '')
 						if line:lower():match(pattern) then
-							file = c.dir .. f_trimforchar(line, "=", "after")
+							file = c.dir .. line:match('=%s*(.-)%s*$')
 							break
 						end
 					end
@@ -6566,7 +4745,7 @@ for _, id in ipairs(dojo.t_profileOrder) do
 	end
 end
 
--- System track: game-wide lesson files from [Config] SystemTutorial, tutorial tracks only.
+-- System track: SystemTutorial lesson files (tutorial profile only).
 dojo.systemLessons = {}
 if dojo.t_profiles.tutorial.enabled then
 	dojo.f_useProfile(dojo.t_profiles.tutorial)
@@ -6592,125 +4771,6 @@ if dojo.t_profiles.tutorial.enabled then
 	end
 end
 
--- Whether lesson.showforchars admits a character by name, folder or def path, lowercase.
-local function f_charAdmits(lesson, charData)
-	if lesson.showforchars == nil then
-		return true
-	end
-	local cands = {}
-	if type(charData.name) == 'string' then cands[#cands + 1] = charData.name:lower() end
-	if type(charData.def) == 'string' then
-		local def = charData.def:gsub('\\', '/'):lower()
-		cands[#cands + 1] = def
-		cands[#cands + 1] = def:match('([^/]+)/[^/]*$')      -- folder: chars/kfm/kfm.def -> kfm
-		cands[#cands + 1] = def:match('([^/]+)%.def$')       -- def name, as select.def often lists it
-		cands[#cands + 1] = def:match('^chars/(.*)$')
-	end
-	if type(charData.char) == 'string' then cands[#cands + 1] = charData.char:gsub('\\', '/'):lower() end
-	for _, c in ipairs(cands) do
-		if c ~= nil and lesson.showforchars[c] then
-			return true
-		end
-	end
-	return false
-end
-
--- Whether a game-wide lesson belongs on this track, per lesson.showforchars; never in Trials.
-local function f_systemOnTrack(lesson, charData)
-	if not dojo.profile.system then
-		return false
-	elseif dojo.track == 'game' then
-		return lesson.showforchars == nil
-	elseif dojo.track == 'chars' then
-		return lesson.showforchars ~= nil and type(charData) == 'table' and f_charAdmits(lesson, charData)
-	end
-	return type(charData) == 'table' and f_charAdmits(lesson, charData)
-end
-
--- The character's own file for this profile, or nil.
-local function f_charLessons(charData)
-	if dojo.track == 'game' or type(charData) ~= 'table' then
-		return nil
-	end
-	local t = charData[dojo.profile.dataField]
-	return type(t) == 'table' and t or nil
-end
-
--- Every lesson the track offers, game-wide first, as fresh copies.
-function dojo.f_lessonsFor(charData)
-	local t = {}
-	for _, l in ipairs(dojo.systemLessons) do
-		if f_systemOnTrack(l, charData) and dojo.f_lessonOffered(l) then
-			t[#t + 1] = main.f_tableCopy(l)
-		end
-	end
-	for _, l in ipairs(f_charLessons(charData) or {}) do
-		if dojo.f_lessonOffered(l) then
-			t[#t + 1] = main.f_tableCopy(l)
-		end
-	end
-	return t
-end
-
--- Cheaper than building the list: whether the current track has anything for a character at all.
-function dojo.f_hasLessons(charData)
-	for _, l in ipairs(f_charLessons(charData) or {}) do
-		if dojo.f_lessonOffered(l) then
-			return true
-		end
-	end
-	for _, l in ipairs(dojo.systemLessons) do
-		if f_systemOnTrack(l, charData) and dojo.f_lessonOffered(l) then
-			return true
-		end
-	end
-	return false
-end
-
--- Game Tutorial P1: lesson.playerchar, else TutorialPlayerChar, else the pick.
-function dojo.f_playerFor(lesson)
-	if type(lesson) == 'table' and lesson.playerref ~= nil then
-		return lesson.playerref
-	end
-	return dojo.playerRef or dojo.pickedRef
-end
-
--- Game Tutorial P2: lesson.dummychar, else TutorialDummy, else the pick, else a mirror of P1.
-function dojo.f_dummyFor(lesson)
-	if type(lesson) == 'table' and lesson.dummyref ~= nil then
-		return lesson.dummyref
-	end
-	return dojo.dummyRef or dojo.p2PickedRef or dojo.f_playerFor(lesson)
-end
-
--- Game Tutorial stage: lesson.stage, else nil (TutorialStage, the stage select or the engine decides).
-function dojo.f_stageFor(lesson)
-	if type(lesson) == 'table' then
-		return lesson.stageref
-	end
-	return nil
-end
-
--- A Game Tutorial speedrun is one match, so it is only offered while every lesson shares a P1, a dummy and a stage.
-function dojo.f_speedrunSpansChars()
-	if dojo.track ~= 'game' then
-		return false
-	end
-	local first, firstDummy, firstStage = nil, nil, nil
-	for i, l in ipairs(dojo.f_lessonsFor(nil)) do
-		local p, d, st = dojo.f_playerFor(l), dojo.f_dummyFor(l), dojo.f_stageFor(l)
-		if i == 1 then
-			first, firstDummy, firstStage = p, d, st
-		elseif p ~= first or d ~= firstDummy or st ~= firstStage then
-			return true
-		end
-	end
-	return false
-end
-
---;===========================================================
---; global.lua
---;===========================================================
 -- Each enabled profile's game mode runs the same per-frame loop.
 for _, id in ipairs(dojo.t_profileOrder) do
 	local p = dojo.t_profiles[id]
@@ -6719,10 +4779,10 @@ for _, id in ipairs(dojo.t_profileOrder) do
 	end
 end
 -- Register enabled tracks; hide disabled ones with an unlock that's never true.
-for _, t in pairs(dojo.t_tracks) do
+for id, t in pairs(dojo.t_tracks) do
 	for _, name in ipairs({t.itemname, t.legacy}) do
 		if t.enabled then
-			main.t_itemname[name] = t.start
+			main.t_itemname[name] = function() return f_enterTrack(id) end
 		else
 			main.t_unlockLua.modes[name] = 'false'
 		end
@@ -6740,41 +4800,12 @@ hook.add("menu.menu.loop", "f_dojoListClosedCheck", dojo.f_listClosedCheck)
 hook.add("start.f_selectReset", "f_dojoSpeedrunReset", function()
 	dojo.f_cancelRecording()
 	dojo.f_endDemo(false)
-	dojo.f_resetSpeedrun()
+	-- Leaving for character select ends the speedrun.
+	menu.tutorialspeedrun = 2
+	f_filterPauseRoot()
+	f_refreshVardisplay({tutorialspeedrun = true})
 	dojo.f_restoreSelect()
 end)
--- Hand TrialsStage / TutorialStage over as an assigned stage; falls back if unloadable.
--- A Game Tutorial lesson's stage outranks both, and the stage select too.
-local f_setStageOrig = start.f_setStage
-function start.f_setStage(num, assigned)
-	if dojo.f_inMode() and dojo.track == 'game' and dojo.gameStage ~= nil then
-		selectStage(dojo.gameStage)
-		return dojo.gameStage
-	end
-	if dojo.f_inMode() and dojo.profile.stagePath ~= '' and not main.stageMenu then
-		local ref = main.t_stageDef[dojo.profile.stagePath:lower()]
-		if ref == nil then
-			ref = main.f_addStage(dojo.profile.stagePath)
-		end
-		if ref ~= nil then
-			return f_setStageOrig(ref, true)
-		end
-		print('Dojo: ' .. dojo.profile.stageKey .. ' (' .. dojo.profile.stagePath .. ') could not be loaded; using the default stage instead.')
-		dojo.profile.stagePath = ''
-	end
-	return f_setStageOrig(num, assigned)
-end
-
 hook.add("launchFight", "f_dojoPreFightMenu", function()
 	dojo.f_preFightMenu()
 end)
--- Pass a pre-fight list cancel off as a VS cancel so the match drops and picks are restored.
-local f_selectVersusOrig = start.f_selectVersus
-function start.f_selectVersus(...)
-	if dojo.backToSelect then
-		dojo.backToSelect = false
-		return false
-	end
-	return f_selectVersusOrig(...)
-end
-

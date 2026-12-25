@@ -382,7 +382,7 @@ currenttimer.text.trials = "Current Trial: %s"
 currenttimer.text.tutorial = "Lesson Time: %s"
 
 repcounter.anchor = center
-repcounter.pos = 1270, 690
+repcounter.pos = 1270, 670
 repcounter.text.font = 1,0,-1
 repcounter.text.scale = 2,2
 repcounter.text.font.height = -1
@@ -562,11 +562,11 @@ allclear.front.layerno = 0
 ; instructions.page.snd: played each time a page is shown, the first one included, from the same place. A page can play its own instead with page.N.snd.
 ; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air.
 ; --------------------------------------------------------------------------
-instructions.pos = 640,360
+instructions.pos = 0,0
 instructions.snd = -1,0
 
 instructions.overlay.visible = true
-instructions.overlay.window = -640,-360, 640,360
+instructions.overlay.window = 0,0, 1280,720
 instructions.overlay.col = 0, 0, 0
 instructions.overlay.alpha = 0, 80
 instructions.overlay.layerno = 2
@@ -577,23 +577,23 @@ instructions.bg.anim = -1
 instructions.bg.scale = 1.0, 1.0
 instructions.bg.layerno = 2
 
-instructions.title.offset = 0,-150
+instructions.title.offset = 640, 250
 instructions.title.font = 4,0,0, 255, 220, 120
 instructions.title.scale = 1,1
 instructions.title.font.height = -1
 instructions.title.text = "%s"
 instructions.title.layerno = 2
 
-instructions.text.offset = -380,-100
-instructions.text.window = -390,-110, 390,130
+instructions.text.window = 440,300, 940,450
+instructions.text.offset = 440,310
 instructions.text.font = 1,0,1
 instructions.text.scale = 2,2
 instructions.text.font.height = -1
 instructions.text.drawspeed = 1
 instructions.text.layerno = 2
 
-instructions.page.offset = 380,300
-instructions.page.font = 1,0,-1, 190, 190, 190
+instructions.page.offset = 360,470
+instructions.page.font = 1,0,0, 190, 190, 190
 instructions.page.scale = 2,2
 instructions.page.font.height = -1
 instructions.page.text = "%s/%t"
@@ -603,13 +603,13 @@ instructions.page.snd = -1,0
 instructions.portrait.source = "char" ; valid options are "system" or "char"
 instructions.portrait.spr = 9000,1
 instructions.portrait.anim = -1
-instructions.portrait.offset = -600,-110
+instructions.portrait.offset = 300,300
 instructions.portrait.window = 0,0, 0,0
 instructions.portrait.facing = 1
 instructions.portrait.scale = 1,1
 instructions.portrait.layerno = 2
 
-instructions.prompt.offset = 0,300
+instructions.prompt.offset = 640,470
 instructions.prompt.font = 1,0,0, 255, 255, 255
 instructions.prompt.scale = 2,2
 instructions.prompt.font.height = -1
@@ -649,9 +649,9 @@ hint.bg.layerno = 0
 ; demoprompt.*: shows text when demoafter has been specified - lets the player know there is a demo they can watch
 ; demoonlyprompt.*: shows text while a demo plays out during a lesson when TutorialDemonstrationOnly = true
 ; --------------------------------------------------------------------------
-demo.pos = 640,90
+demo.pos = 640,0
 
-demo.text.offset = 0,0
+demo.text.offset = 0,150
 demo.text.font = 4,0,0, 120, 200, 255
 demo.text.scale = 2,2
 demo.text.font.height = -1
@@ -662,14 +662,14 @@ demo.bg.spr =
 demo.bg.anim = -1
 demo.bg.layerno = 0
 
-demoprompt.pos = 640,600
+demoprompt.pos = 640,700
 demoprompt.text.offset = 0,0
 demoprompt.text.font = 1,0,0, 120, 200, 255
 demoprompt.text.scale = 2,2
 demoprompt.text.font.height = -1
 demoprompt.text.text = "Stuck? Pause and pick Watch Demo."
 
-demoonlyprompt.pos = 640,600
+demoonlyprompt.pos = 640,700
 demoonlyprompt.text.offset = 0,0
 demoonlyprompt.text.font = 1,0,0, 120, 200, 255
 demoonlyprompt.text.scale = 2,2
