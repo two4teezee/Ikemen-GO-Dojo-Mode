@@ -49,8 +49,8 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
 - [Installation](#installation)
   - [Package contents](#package-contents)
   - [Upgrading](#upgrading)
-  - [Where content comes from](#where-content-comes-from)
 - [Trial and Tutorial Definition Files](#trial-and-tutorial-definition-files)
+  - [Where content comes from](#where-content-comes-from)
   - [General Trial or Tutorial Parameter](#general-trial-or-tutorial-parameter)
   - [Trial or Tutorial Teaching Aid Parameters](#trial-or-tutorial-teaching-aid-parameters)
   - [Dummy Actions and Modes](#dummy-actions-and-modes)
@@ -62,8 +62,6 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
   - [Recording a demo](#recording-a-demo)
   - [Demonstrations only](#demonstrations-only)
   - [Projectiles and helpers](#projectiles-and-helpers)
-  - [Example: a trials.def](#example-a-trialsdef)
-  - [Example: a character lesson file](#example-a-character-lesson-file)
 - [Playing](#playing)
   - [The list](#the-list)
   - [The pause menus](#the-pause-menus)
@@ -72,6 +70,8 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
 - [Configuration](#configuration)
   - [config.ini](#configini)
   - [dojo.def: the look](#dojodef-the-look)
+- [Example: a trials.def](#example-a-trialsdef)
+- [Example: a character lesson file](#example-a-character-lesson-file)
 - [License](#license)
 
 ## Installation
@@ -99,6 +99,9 @@ Everything below is in `external/mods/dojo/`.
 ### Upgrading
 See [MIGRATION.md](MIGRATION.md) for a step-by-step guide if you are upgrading from a legacy version of the Ikemen GO Trials Mode.
 
+## Trial and Tutorial Definition Files
+Trials and Tutorial definition files are very similar. 
+
 ### Where content comes from
 **Trials** live in a file the character's `.def` points to, same for **Character Guides**.
 
@@ -114,10 +117,8 @@ tutorial = tutorial.def
 SystemTutorial = external/mods/dojo/gametutorial.def
 ```
 
-## Trial and Tutorial Definition Files
-Trials and Tutorial definition files are very similar. 
 A trial is introduced by specifying `[TrialDef, <name>]` while a tutorial lesson is introduced by specifying `[Lesson, <name>]`. 
-After a trial or tutorial lesson is introduced this way, it is followed by a set of parameters that allow the engine to display and monitor all of the information that it should.
+Each trial or lesson is defined by a set of parameters that allow the engine to display and monitor all of the information that it should.
 A variety of parameters are avialable to you as a creator to define the different trials or lessons, the steps that make up the trial or lesson, and so on.
 In this section, we'll briefly look at all of the parameters available to you as an author.
 
@@ -136,13 +137,6 @@ Set these parameters to better organize your trials or parameters, or to force s
 | `showforchars` | comma-separated list                | everyone             | **Game-wide lessons only:** the characters it's offered to. Each entry is matched, case-insensitively, against the character's display name, folder, def file name and def path. You can use this if you want only certain characters in your roster to have access to a systems tutorial, but you probably won't really use this option often. For example: `kfm, chars/ryu/ryu.def`.              |
 
 ### Trial or Tutorial Teaching Aid Parameters
-A variety of features have been introduced to facilitate helping aids for the player.
-These include **Pages**, **Hints**, **Textboxes**, **Repeat** and **Demos**.
-- **Pages**: think of instruction pages that can be shown to the player when introducing a lesson. If a trial or lesson has any number of `page` parameters specified, the player has to clear the page(s) before attempting or viewing the trial or tutorial.
-- **Hints**: if specified, will be be shown to the player after a certain number of failed attempts.
-- **Textbox**: if specified, shown on-screen as the player attempts the trial or tutorial.
-- **Repeat**: if specified, the trial or tutorial must be successfully cleared that number of times.
-- **Demo**: if a `demoscript` is specified, it can be triggered to player after a certrain number of failures, it can be triggered from the pause menu, or if the trial / tutorial is set to `demonstrationonly` it can play automatically.
 
 | Parameter | Format | Default | Description |
 |---|---|---|---|
@@ -166,7 +160,7 @@ Often, we want the dummy to simply stand there and get hit - no need to specific
 But in other cases, we want the dummy to perform specific actions, or perhaps even perform a complex series of actions.
 The Dojo Module supports a ton of options to customize your dummy actions.
 
-| Parameter | Format | Default | Description |
+| Parameter | Options | Default | Description |
 |---|---|---|---|
 | `dummymode` | `stand`, `crouch`, `jump`, `wjump`, `fjump`, `bjump`, `fwjump`, `bwjump` | `stand` | What the dummy does. `fjump`/`bjump` jump forward/back relative to the way the dummy faces; the `w` modes add an air jump. |
 | `guardmode` | `none`, `auto`, `afterhit`, `random` | `none` | `auto` blocks everything. `afterhit` blocks for a moment after being hit, so a combo can be started but not continued. `random` blocks about half the time. `all` is a synonym for `auto`. |
@@ -181,7 +175,7 @@ The Dojo Module supports a ton of options to customize your dummy actions.
 | `dummyposoffset` / `playerposoffset` | `x, y` | `0, 0` | A nudge from the position above. |
 
 ### Trial or Tutorial Filtering
-Several or Mugen's and Ikemen's most exciting characters do some time of mode selection when entering the fight, like a Groove or ISM select.
+Several or Mugen's and Ikemen's most exciting characters have some type of mode selection when entering the fight, like a Groove or ISM select.
 Because these modes often alter gameplay mechanics, not all trials or tutorials are valid for all modes.
 Character modes are almost always detectable by monitoring pairs of variables and values.
 Therefore, you can choose to show a trial or tutorial only when a specific variable/value pair condition is met using this parameter.
@@ -311,7 +305,172 @@ The prompt under the demo is `demoonlyprompt.*` in `dojo.def`. `demoonlyprompt.t
 - For a projectile fired by a helper, `stateno` is the *root's* state when it was fired.
 - `ishelper = true` marks a hit scored by a helper. Counter-hits are generally not detected for helpers or projectiles.
 
-### Example: a trials.def
+## Playing
+
+### The list
+After choosing a character, the player picks a trial or lesson from a list. `listdisplay` in `dojo.def` decides when it appears (write `listdisplay.trials` or `listdisplay.tutorial` to differ per mode):
+
+- `select`: between stage select and the fight.
+- `start`: once the match is up.
+- `off`: the match starts on the first entry.
+
+Left and right step through the filters: All, each chapter, and Other. The banner shows how many of the filter's entries are cleared, and what percentage.
+
+Each row is marked cleared, uncleared or locked, with its best time. The cursor starts on the first entry not yet cleared.
+
+### The pause menus
+Pausing during a match opens the mode's own pause menu. Trials opens `[Trials Pause Menu]`; the Game Tutorial and Character Guides open `[Tutorial Pause Menu]`. Both are defined in `+system.def`, and a screenpack overrides either by declaring the same section in its own `system.def`.
+
+Both menus list the same items and offer every feature in every mode. Each section uses its own mode's itemnames: `trials*` ones in `[Trials Pause Menu]` (Trials Mode 1.x's, where a row already had one), `tutorial*` ones in `[Tutorial Pause Menu]`. `[Trials Pause Menu]` also accepts the `tutorial*` names. A row that would do nothing for the entry being played is left out of the menu: Show Instructions without pages, Watch Demo without a `demoscript` (or during a speedrun), the list during a speedrun, and the record rows unless `RecordDemo = true`.
+
+| Trials itemname | Tutorial itemname | Label (Trials / tutorials) | What it does |
+|---|---|---|---|
+| `trialsinstructions` | `tutorialinstructions` | Show Instructions | The current entry's pages again. |
+| `trialsdemo` | `tutorialdemo` | Watch Demo | The CPU performs it (needs a `demoscript`). |
+| `trialsrestart` | `tutorialrestart` | Restart Trial / Restart Lesson | Back to the first step and the start positions. |
+| `trialslist` | `tutoriallist` | Trials List / Lesson List | Every entry, as on the list screen. Picking one starts it. |
+| `nexttrial`, `previoustrial` | `tutorialnext`, `tutorialprevious` | Next / Previous | Neither will move onto a locked entry. Not in the default menus. |
+| `trialsopts` | `tutorialopts` | Trials Mode Options / Tutorial Options | A submenu holding the rows below. |
+| `trialsspeedrun` | `tutorialspeedrun` | Speedrun Mode | See below. |
+| `trialadvancement` | `tutorialadvancement` | Advancement | Auto-Advance moves on after a clear; Repeat replays it. |
+| `trialresetonsuccess` | `tutorialresetonsuccess` | Reset on Success | Returns both sides to their start positions after each clear. |
+| `trialslayout` | `tutoriallayout` | Layout | The vertical or horizontal step readout, switchable mid-match. |
+| `trialstextboxes` | `tutorialtextboxes` | Textboxes | Shows or hides `textbox`. |
+| `trialshints` | `tutorialhints` | Hints | Shows or hides `hint`. |
+| `trialsprogress` | `tutorialprogress` | Clear Progress | Erases this character's records, or everything in this mode's save file. |
+| `trialsrecord`, `trialsrecorddummy` | `tutorialrecord`, `tutorialrecorddummy` | Record Demo, Record Dummy | Only with `RecordDemo = true` (see [Recording a demo](#recording-a-demo)). |
+
+Advancement, Reset on Success, Layout, Textboxes and Hints are player preferences. They're saved to `config.ini` as soon as they change, separately for Trials (`Trials.*`) and the tutorials (`Tutorial.*`).
+
+### Speedrun
+Speedrun plays every entry in order against one timer. Turning it on:
+
+- removes the list from the pause menu;
+- holds Advancement at Auto-Advance;
+- restarts from the first entry with the run timer going;
+- skips instruction pages (they can still be opened from the pause menu).
+
+Clearing every entry in one unbroken run records the character's best run time, shown next to the Speedrun item. Jumping to an entry or restarting one voids the run, and Watch Demo isn't available during one.
+
+Speedrun isn't saved. It turns itself off when the player returns to character select, whether through Character Change, the end of a match, or leaving the mode.
+
+### Progress
+Each mode family has its own save file, written the moment something is cleared:
+
+- **Trials:** `save/trials.json`, as in earlier versions.
+- **The tutorial modes:** `save/tutorial.json`.
+
+```json
+{
+  "version": 1,
+  "chars": {
+    "chars/kfm/kfm.def": {
+      "trials": { "KFM's First Trial": { "cleared": true, "besttime": 214 } },
+      "speedrun": { "cleared": true, "besttime": 4820 }
+    }
+  }
+}
+```
+
+`save/tutorial.json` keeps a character's records under `lessons` rather than `trials`. It also holds the game-wide lessons and the Game Tutorial's speedrun:
+
+```json
+{
+  "version": 1,
+  "chars": { "chars/kfm/kfm.def": { "lessons": { "Kung Fu Palm": { "cleared": true, "besttime": 180 } } } },
+  "system": { "external/mods/dojo/gametutorial.def": { "lessons": { "Walking": { "cleared": true, "besttime": 95 } } } },
+  "game": { "speedrun": { "cleared": true, "besttime": 3105 } }
+}
+```
+
+- **Characters** are keyed by their def path, so renaming a character keeps its progress.
+- **Trials and lessons** are keyed by name, so they can be reordered, added or removed freely. Two with the same name in one file are told apart as `Name` and `Name #2`. Renaming one starts it a fresh record.
+- **Game-wide lessons** are recorded once for everyone, keyed by their file. Clearing "Walking" with one character clears it for all, and in the Game Tutorial too.
+- **Times** are in ticks, 60 to the second.
+- **Resetting.** Deleting a save file resets that mode's progress.
+
+## Configuration
+
+The Dojo module is configured primarily through two different files: `config.ini` controls the enabled modes, forces dummy and player characters, etc, while `dojo.def` configures the UI elements.
+
+### config.ini
+**`[Modes]`** switches each mode `on` or `off`. 
+`0`, `false` and `no` also mean off, and `1` on, so an older `config.ini` still works. 
+A mode that is off is hidden from every menu, even when the screenpack's `system.def` lists it. 
+When every mode of a family is off, the module doesn't read that family's files. 
+A mode left out of `[Modes]` is on.
+
+| Key | Mode |
+|---|---|
+| `Trials` | `trials` |
+| `SystemTutorial` | `systemtutorial` (Game Tutorial) |
+| `CharacterGuides` | `characterguides` |
+| `CombinedTutorial` | `combinedtutorial` |
+
+**`[Config]`** is set by hand; the pause menu never changes it. 
+Characters are written the way `select.def` lists them (e.g. `kfm`). 
+A character that isn't in `select.def` is still loaded, excluded from random selection, as the engine does for `TrainingChar`. 
+A path that can't be loaded prints a warning and falls back to the select screen (character) or the default stage (stage).
+
+| Key | Mode | Description |
+|---|---|---|
+| `TrialsDummy` | Trials | A character always loaded as the dummy (P2). Blank: picked on the select screen. Formerly `TrialsChar`, which is still read. |
+| `TrialsStage` | Trials | A stage always used (e.g. `stages/stage0.def`), even over a dummy's `stage` parameter in `select.def`. Blank: picked on the select screen. |
+| `TutorialDummy` | tutorials | The dummy (P2). Blank: picked on the select screen, or a mirror of P1 in a Game Tutorial without one. A game-wide lesson can override it with `dummychar`. Formerly `TutorialChar`, which is still read. |
+| `TutorialPlayerChar` | Game Tutorial | The character P1 plays the game-wide lessons with. A lesson can override it with `playerchar`. Ships as `kfm_zss`, so the Game Tutorial opens straight on its lesson list. Blank, or a character that can't be loaded: picked on the select screen before the lesson list. |
+| `TutorialStage` | tutorials | A stage always used. Blank: picked on the select screen. A game-wide lesson can override it with `stage`. |
+| `SystemTutorial` | tutorials | Game-wide lesson files, comma-separated, relative to the Ikemen folder. Blank: character lessons only. |
+| `RecordDemo` | all | `true` adds Record Demo and Record Dummy to the pause menus. For authors; leave it `false` when shipping. |
+| `GameTutorialDemonstrationsOnly` | tutorials | `true` turns the Game Tutorial into a walkthrough the player watches rather than plays (see [Demonstrations only](#demonstrations-only)). Default `false`. |
+| `CharacterGuidesDemonstrationsOnly` | tutorials | The same for Character Guides. The Combined Tutorial follows suit only when both are `true`. Default `false`. |
+
+**`[Gating]`** opens a source's files one entry at a time: each entry is locked until the one before it, from the same file, has been cleared. 
+Locked entries are shown but can't be selected until the prior is cleared.
+
+| Key | Files it applies to |
+|---|---|
+| `Trials` | Character trial files (`trials = trials.def`). |
+| `SystemTutorial` | The game-wide lesson files in `[Config] SystemTutorial`. Shipped `on`. |
+| `CharacterGuides` | Character lesson files (`tutorial = tutorial.def`). |
+
+The Combined Tutorial follows the setting of the file each lesson came from.
+
+**`[Options]`** holds the player preferences: `Advancement`, `Layout`, `ResetOnSuccess`, `Textboxes`, `Hints` and `TotalTimer`, plus `TrialTimer` (Trials) or `LessonTimer` (tutorials). Each is prefixed `Trials.` or `Tutorial.`. The values shipped are the defaults; edit them to set your screenpack's defaults.
+
+### dojo.def: the look
+Every mode is styled by `dojo.def`, which documents each block in detail. The shipped values suit the [ikemen1 screenpack](https://github.com/ikemen-engine/Ikemen_GO-Elecbyte-Screenpack) at 1280×720.
+
+- **`[Dojo]`** holds the whole look, shared by all three modes. Restyle everything here once.
+- **Per-mode keys:** append `.trials` or `.tutorial` to any key to give one mode its own value. Trials uses `counter.text.trials`, the Game Tutorial and Character Guides use `counter.text.tutorial`, and a mode with no variant uses the plain `counter.text`. The shipped file uses this only for the labels (titles, counter, timers, list title): "Trial" for Trials, "Lesson" for the tutorials. It works on any key, such as `counter.pos.tutorial = 10,650`.
+- A def with no `[Dojo]` section, such as a Trials Mode 1.x `trialsmode.def` renamed `dojo.def`, uses its `[Trials Mode]` as the shared look instead. `.trials` and `.tutorial` keys work there too.
+- Separate `[Trials Mode]` and `[Tutorial Mode]` sections, from earlier Dojo versions, are still read and laid over `[Dojo]` for their modes. New files should use the per-mode keys instead.
+
+Key names are mode-neutral. The older spellings are still read in any section, so a file or section copied from an earlier version works unchanged. That covers Trials Mode's names (`trialtitle`, `trialsteps`, `trialcounter`, `totaltrialtimer`, `currenttrialtimer`, `trialreset`, `trialsmenu`, `trialslocalcoord`, `trialslistdisplay`, `trialcounter.notrialsdata`) and the old standalone `tutorialmode.def`'s (`lessontitle`, `lessonsteps`, `lessoncounter`, `tutorialmenu`, ...).
+
+| Block | What it draws |
+|---|---|
+| `localcoord`, `listdisplay` | The canvas the def is authored on; when the list appears. |
+| `title.*`, `steps.*`, `upcomingstep.*`, `currentstep.*`, `completedstep.*`, `glyphs.*` | The title and step readout, per layout (vertical / horizontal). |
+| `counter.*`, `totaltimer.*`, `currenttimer.*`, `reset.*` | The counter, the timers and the position-reset reminder (d+w). |
+| `textbox.*` | `textbox`, with an optional portrait. |
+| `instructions.*` | The instruction pages: overlay, title, wrapped body text that types itself out, page number, prompt, portrait and page sound. Pages can override the portrait and sound. |
+| `hint.*`, `repcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*` | The hint, the repetition counter, the DEMO banner (REC while recording), the prompt pointing at Watch Demo, and the controls prompt under a demonstrations-only demo. |
+| `success.*`, `allclear.*` | The banners for a clear and for clearing everything. |
+| `menu.*` | The list: rows, cursor, filter banner, cleared/uncleared/locked markers, best times, scroll arrows. |
+| `selscreenpalfx.*`, `fadein.*`, `fadeout.*` | Greying out characters with nothing to play, and the reposition fade. |
+
+A few conventions apply throughout:
+
+- **Fonts** are `font = bank, colour bank, align[, r, g, b]`, with align `1` left, `0` centre, `-1` right.
+- **Art elements** (`bg`, `front`, markers) take `spr` or `anim`, `offset`, `scale`, `facing`, `displaytime` and `layerno`.
+- **List rows** can be styled per chapter by naming the category after `item` or `header`, e.g. `menu.item.movement.text.font = 1,0,1, 120,200,255`. A chapter's id is its name in lowercase, with anything other than letters and digits turned into `_`.
+- **Translations:** a chapter's name can be translated in the pause menu section with `menu.valuename.tutorialchapter_<id>`.
+- **Sprites** come from `dojo.sff` when it's present, and from the screenpack's `system.sff` otherwise.
+- **Sounds** come from `dojo.snd` when present, and from `system.snd` otherwise. The switch applies to the whole file: once the module's `.snd` exists, a sound missing from it plays nothing.
+- **Pause-menu sounds.** The pause menu's own sounds (`cursor.move`, `cursor.done`, `enter`, `cancel`) always come from the screenpack's pause menu section and `system.snd`, so the list answers like every other menu.
+
+
+## Example: a trials.def
 A sample `trials.def` for `kfm_zss`, referenced from its def with `trials = trials.def`. Trials are presented in the order they're listed.
 
 ```
@@ -407,7 +566,7 @@ step.4.stateno = 3000
 step.4.hitcount = 3
 ```
 
-### Example: a character lesson file
+## Example: a character lesson file
 ```
 ; chars/kfm/tutorial.def - referenced from kfm.def with: tutorial = tutorial.def
 
@@ -462,163 +621,9 @@ step.3.stateno = 1000
 
 `gametutorial.def` is a fuller example of game-wide lessons, with pages, repeats, hints, demos, blocking steps and a scripted dummy mixup.
 
-## Playing
-
-### The list
-After choosing a character, the player picks a trial or lesson from a list. `listdisplay` in `dojo.def` decides when it appears (write `listdisplay.trials` or `listdisplay.tutorial` to differ per mode):
-
-- `select`: between stage select and the fight.
-- `start`: once the match is up.
-- `off`: the match starts on the first entry.
-
-Left and right step through the filters: All, each chapter, and Other. The banner shows how many of the filter's entries are cleared, and what percentage.
-
-Each row is marked cleared, uncleared or locked, with its best time. The cursor starts on the first entry not yet cleared.
-
-### The pause menus
-Pausing during a match opens the mode's own pause menu. Trials opens `[Trials Pause Menu]`; the Game Tutorial and Character Guides open `[Tutorial Pause Menu]`. Both are defined in `+system.def`, and a screenpack overrides either by declaring the same section in its own `system.def`.
-
-Both menus list the same items and offer every feature in every mode. Each section uses its own mode's itemnames: `trials*` ones in `[Trials Pause Menu]` (Trials Mode 1.x's, where a row already had one), `tutorial*` ones in `[Tutorial Pause Menu]`. `[Trials Pause Menu]` also accepts the `tutorial*` names. A row that would do nothing for the entry being played is left out of the menu: Show Instructions without pages, Watch Demo without a `demoscript` (or during a speedrun), the list during a speedrun, and the record rows unless `RecordDemo = true`.
-
-| Trials itemname | Tutorial itemname | Label (Trials / tutorials) | What it does |
-|---|---|---|---|
-| `trialsinstructions` | `tutorialinstructions` | Show Instructions | The current entry's pages again. |
-| `trialsdemo` | `tutorialdemo` | Watch Demo | The CPU performs it (needs a `demoscript`). |
-| `trialsrestart` | `tutorialrestart` | Restart Trial / Restart Lesson | Back to the first step and the start positions. |
-| `trialslist` | `tutoriallist` | Trials List / Lesson List | Every entry, as on the list screen. Picking one starts it. |
-| `nexttrial`, `previoustrial` | `tutorialnext`, `tutorialprevious` | Next / Previous | Neither will move onto a locked entry. Not in the default menus. |
-| `trialsopts` | `tutorialopts` | Trials Mode Options / Tutorial Options | A submenu holding the rows below. |
-| `trialsspeedrun` | `tutorialspeedrun` | Speedrun Mode | See below. |
-| `trialadvancement` | `tutorialadvancement` | Advancement | Auto-Advance moves on after a clear; Repeat replays it. |
-| `trialresetonsuccess` | `tutorialresetonsuccess` | Reset on Success | Returns both sides to their start positions after each clear. |
-| `trialslayout` | `tutoriallayout` | Layout | The vertical or horizontal step readout, switchable mid-match. |
-| `trialstextboxes` | `tutorialtextboxes` | Textboxes | Shows or hides `textbox`. |
-| `trialshints` | `tutorialhints` | Hints | Shows or hides `hint`. |
-| `trialsprogress` | `tutorialprogress` | Clear Progress | Erases this character's records, or everything in this mode's save file. |
-| `trialsrecord`, `trialsrecorddummy` | `tutorialrecord`, `tutorialrecorddummy` | Record Demo, Record Dummy | Only with `RecordDemo = true` (see [Recording a demo](#recording-a-demo)). |
-
-Advancement, Reset on Success, Layout, Textboxes and Hints are player preferences. They're saved to `config.ini` as soon as they change, separately for Trials (`Trials.*`) and the tutorials (`Tutorial.*`).
-
-### Speedrun
-Speedrun plays every entry in order against one timer. Turning it on:
-
-- removes the list from the pause menu;
-- holds Advancement at Auto-Advance;
-- restarts from the first entry with the run timer going;
-- skips instruction pages (they can still be opened from the pause menu).
-
-Clearing every entry in one unbroken run records the character's best run time, shown next to the Speedrun item. Jumping to an entry or restarting one voids the run, and Watch Demo isn't available during one.
-
-Speedrun isn't saved. It turns itself off when the player returns to character select, whether through Character Change, the end of a match, or leaving the mode.
-
-### Progress
-Each mode family has its own save file, written the moment something is cleared:
-
-- **Trials:** `save/trials.json`, as in earlier versions.
-- **The tutorial modes:** `save/tutorial.json`.
-
-```json
-{
-  "version": 1,
-  "chars": {
-    "chars/kfm/kfm.def": {
-      "trials": { "KFM's First Trial": { "cleared": true, "besttime": 214 } },
-      "speedrun": { "cleared": true, "besttime": 4820 }
-    }
-  }
-}
-```
-
-`save/tutorial.json` keeps a character's records under `lessons` rather than `trials`. It also holds the game-wide lessons and the Game Tutorial's speedrun:
-
-```json
-{
-  "version": 1,
-  "chars": { "chars/kfm/kfm.def": { "lessons": { "Kung Fu Palm": { "cleared": true, "besttime": 180 } } } },
-  "system": { "external/mods/dojo/gametutorial.def": { "lessons": { "Walking": { "cleared": true, "besttime": 95 } } } },
-  "game": { "speedrun": { "cleared": true, "besttime": 3105 } }
-}
-```
-
-- **Characters** are keyed by their def path, so renaming a character keeps its progress.
-- **Trials and lessons** are keyed by name, so they can be reordered, added or removed freely. Two with the same name in one file are told apart as `Name` and `Name #2`. Renaming one starts it a fresh record.
-- **Game-wide lessons** are recorded once for everyone, keyed by their file. Clearing "Walking" with one character clears it for all, and in the Game Tutorial too.
-- **Times** are in ticks, 60 to the second.
-- **Resetting.** Deleting a save file resets that mode's progress.
-
-## Configuration
-
-### config.ini
-**`[Modes]`** switches each mode `on` or `off`. `0`, `false` and `no` also mean off, and `1` on, so an older `config.ini` still works. A mode that is off is hidden from every menu, even when the screenpack's `system.def` lists it. When every mode of a family is off, the module doesn't read that family's files. A mode left out of `[Modes]` is on.
-
-| Key | Mode |
-|---|---|
-| `Trials` | `trials` |
-| `SystemTutorial` | `systemtutorial` (Game Tutorial) |
-| `CharacterGuides` | `characterguides` |
-| `CombinedTutorial` | `combinedtutorial` |
-
-**`[Config]`** is set by hand; the pause menu never changes it. Characters are written the way `select.def` lists them (e.g. `kfm`). A character that isn't in `select.def` is still loaded, excluded from random selection, as the engine does for `TrainingChar`. A path that can't be loaded prints a warning and falls back to the select screen (character) or the default stage (stage).
-
-| Key | Mode | Description |
-|---|---|---|
-| `TrialsDummy` | Trials | A character always loaded as the dummy (P2). Blank: picked on the select screen. Formerly `TrialsChar`, which is still read. |
-| `TrialsStage` | Trials | A stage always used (e.g. `stages/stage0.def`), even over a dummy's `stage` parameter in `select.def`. Blank: picked on the select screen. |
-| `TutorialDummy` | tutorials | The dummy (P2). Blank: picked on the select screen, or a mirror of P1 in a Game Tutorial without one. A game-wide lesson can override it with `dummychar`. Formerly `TutorialChar`, which is still read. |
-| `TutorialPlayerChar` | Game Tutorial | The character P1 plays the game-wide lessons with. A lesson can override it with `playerchar`. Ships as `kfm_zss`, so the Game Tutorial opens straight on its lesson list. Blank, or a character that can't be loaded: picked on the select screen before the lesson list. |
-| `TutorialStage` | tutorials | A stage always used. Blank: picked on the select screen. A game-wide lesson can override it with `stage`. |
-| `SystemTutorial` | tutorials | Game-wide lesson files, comma-separated, relative to the Ikemen folder. Blank: character lessons only. |
-| `RecordDemo` | all | `true` adds Record Demo and Record Dummy to the pause menus. For authors; leave it `false` when shipping. |
-| `GameTutorialDemonstrationsOnly` | tutorials | `true` turns the Game Tutorial into a walkthrough the player watches rather than plays (see [Demonstrations only](#demonstrations-only)). Default `false`. |
-| `CharacterGuidesDemonstrationsOnly` | tutorials | The same for Character Guides. The Combined Tutorial follows suit only when both are `true`. Default `false`. |
-
-These settings are independent of training mode's `TrainingChar` and `TrainingStage`.
-
-**`[Gating]`** opens a source's files one entry at a time: each entry is locked until the one before it, from the same file, has been cleared. Locked entries are shown but can't be picked. `on` or `off` per source, off when left out:
-
-| Key | Files it applies to |
-|---|---|
-| `Trials` | Character trial files (`trials = trials.def`). |
-| `SystemTutorial` | The game-wide lesson files in `[Config] SystemTutorial`. Shipped `on`. |
-| `CharacterGuides` | Character lesson files (`tutorial = tutorial.def`). |
-
-The Combined Tutorial follows the setting of the file each lesson came from.
-
-**`[Options]`** holds the player preferences: `Advancement`, `Layout`, `ResetOnSuccess`, `Textboxes`, `Hints` and `TotalTimer`, plus `TrialTimer` (Trials) or `LessonTimer` (tutorials). Each is prefixed `Trials.` or `Tutorial.`. The values shipped are the defaults; edit them to set your screenpack's defaults.
-
-### dojo.def: the look
-Every mode is styled by `dojo.def`, which documents each block in detail. The shipped values suit the [ikemen1 screenpack](https://github.com/ikemen-engine/Ikemen_GO-Elecbyte-Screenpack) at 1280×720.
-
-- **`[Dojo]`** holds the whole look, shared by all three modes. Restyle everything here once.
-- **Per-mode keys:** append `.trials` or `.tutorial` to any key to give one mode its own value. Trials uses `counter.text.trials`, the Game Tutorial and Character Guides use `counter.text.tutorial`, and a mode with no variant uses the plain `counter.text`. The shipped file uses this only for the labels (titles, counter, timers, list title): "Trial" for Trials, "Lesson" for the tutorials. It works on any key, such as `counter.pos.tutorial = 10,650`.
-- A def with no `[Dojo]` section, such as a Trials Mode 1.x `trialsmode.def` renamed `dojo.def`, uses its `[Trials Mode]` as the shared look instead. `.trials` and `.tutorial` keys work there too.
-- Separate `[Trials Mode]` and `[Tutorial Mode]` sections, from earlier Dojo versions, are still read and laid over `[Dojo]` for their modes. New files should use the per-mode keys instead.
-
-Key names are mode-neutral. The older spellings are still read in any section, so a file or section copied from an earlier version works unchanged. That covers Trials Mode's names (`trialtitle`, `trialsteps`, `trialcounter`, `totaltrialtimer`, `currenttrialtimer`, `trialreset`, `trialsmenu`, `trialslocalcoord`, `trialslistdisplay`, `trialcounter.notrialsdata`) and the old standalone `tutorialmode.def`'s (`lessontitle`, `lessonsteps`, `lessoncounter`, `tutorialmenu`, ...).
-
-| Block | What it draws |
-|---|---|
-| `localcoord`, `listdisplay` | The canvas the def is authored on; when the list appears. |
-| `title.*`, `steps.*`, `upcomingstep.*`, `currentstep.*`, `completedstep.*`, `glyphs.*` | The title and step readout, per layout (vertical / horizontal). |
-| `counter.*`, `totaltimer.*`, `currenttimer.*`, `reset.*` | The counter, the timers and the position-reset reminder (d+w). |
-| `textbox.*` | `textbox`, with an optional portrait. |
-| `instructions.*` | The instruction pages: overlay, title, wrapped body text that types itself out, page number, prompt, portrait and page sound. Pages can override the portrait and sound. |
-| `hint.*`, `repcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*` | The hint, the repetition counter, the DEMO banner (REC while recording), the prompt pointing at Watch Demo, and the controls prompt under a demonstrations-only demo. |
-| `success.*`, `allclear.*` | The banners for a clear and for clearing everything. |
-| `menu.*` | The list: rows, cursor, filter banner, cleared/uncleared/locked markers, best times, scroll arrows. |
-| `selscreenpalfx.*`, `fadein.*`, `fadeout.*` | Greying out characters with nothing to play, and the reposition fade. |
-
-A few conventions apply throughout:
-
-- **Fonts** are `font = bank, colour bank, align[, r, g, b]`, with align `1` left, `0` centre, `-1` right.
-- **Art elements** (`bg`, `front`, markers) take `spr` or `anim`, `offset`, `scale`, `facing`, `displaytime` and `layerno`.
-- **List rows** can be styled per chapter by naming the category after `item` or `header`, e.g. `menu.item.movement.text.font = 1,0,1, 120,200,255`. A chapter's id is its name in lowercase, with anything other than letters and digits turned into `_`.
-- **Translations:** a chapter's name can be translated in the pause menu section with `menu.valuename.tutorialchapter_<id>`.
-- **Sprites** come from `dojo.sff` when it's present, and from the screenpack's `system.sff` otherwise.
-- **Sounds** come from `dojo.snd` when present, and from `system.snd` otherwise. The switch applies to the whole file: once the module's `.snd` exists, a sound missing from it plays nothing.
-- **Pause-menu sounds.** The pause menu's own sounds (`cursor.move`, `cursor.done`, `enter`, `cancel`) always come from the screenpack's pause menu section and `system.snd`, so the list answers like every other menu.
 
 ## License
-Public domain, under the Unlicense. See `LICENSE`. Versions released before the license change remain available under the GNU LGPL v2.1.
-
-Module developed by two4teezee.
+Released under the MIT License. 
+You're free to use, modify and redistribute the module, including in commercial projects, as long as the copyright notice and license text stay with it. 
+See [LICENSE](LICENSE). 
+Versions released before the license change remain available under the GNU LGPL v2.1.
