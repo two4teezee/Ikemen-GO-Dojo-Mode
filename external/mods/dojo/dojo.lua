@@ -586,6 +586,21 @@ local function f_charArt(ref)
 	return t_charArt[ref] or nil
 end
 
+-- Build a portrait's anim from its source: system (the Dojo's art), char (P1's) or dummy (P2's).
+-- False when that character's art can't be read.
+local function f_portraitAnim(node, source)
+	if source ~= 'char' and source ~= 'dummy' then
+		f_anim(node)
+		return true
+	end
+	local art = f_charArt(source == 'dummy' and dojo.p2selref or dojo.p1selref)
+	if art == nil then
+		return false
+	end
+	f_anim(node, art.sff, art.anims)
+	return true
+end
+
 local t_glyphAnims = {}
 local glyphSffOk = nil
 local function f_glyphAnim(sub, key)
@@ -856,10 +871,14 @@ local function f_uiDefaults(ui)
 	f_defaults(f_node(ins, 'text'), {window = {-cx * 0.6, -cy * 0.4, cx * 0.6, cy * 0.4}, drawspeed = 0})
 	f_defaults(f_node(ins, 'page'), {snd = {-1, 0}})
 	local por = f_defaults(f_node(ins, 'portrait'), {offset = {0, 0}, scale = {1, 1}, window = {0, 0, 0, 0}, facing = 1, layerno = 2})
-	por.source = tostring(por.source or 'system'):lower():gsub('"', '')
-	if por.source ~= 'system' and por.source ~= 'char' then
-		print('Dojo: instructions.portrait.source must be "system" or "char"; using "system".')
-		por.source = 'system'
+	-- Portrait sources: system (the Dojo's art), char (P1's) or dummy (P2's).
+	for _, v in ipairs({{por, 'instructions', 'system'}, {f_node(ui, 'textbox', 'portrait'), 'textbox', 'char'}}) do
+		local src = tostring(v[1].source or v[3]):lower():gsub('"', '')
+		if src ~= 'system' and src ~= 'char' and src ~= 'dummy' then
+			print('Dojo: ' .. v[2] .. '.portrait.source must be "system", "char" or "dummy"; using "' .. v[3] .. '".')
+			src = v[3]
+		end
+		v[1].source = src
 	end
 	f_defaults(f_node(ui, 'hint'), {pos = {cx, ly - 40}})
 	f_defaults(f_node(ui, 'hint', 'text'), {window = {0, 0, 0, 0}})
@@ -870,7 +889,7 @@ local function f_uiDefaults(ui)
 	f_defaults(f_node(ui, 'repcounter'), {pos = {cx, 40}})
 	-- pos alone places the rep counter; its text offset is ignored.
 	f_node(ui, 'repcounter', 'text').offset = {0, 0}
-	for _, n in ipairs({f_node(ins, 'bg'), f_node(ins, 'front'), f_node(ui, 'hint', 'bg'), f_node(ui, 'demo', 'bg')}) do
+	for _, n in ipairs({f_node(ins, 'bg'), f_node(ins, 'front'), f_node(ui, 'hint', 'bg'), f_node(ui, 'demo', 'bg'), f_node(ui, 'record', 'bg')}) do
 		f_defaults(n, {offset = {0, 0}, layerno = 2})
 	end
 	for _, t in ipairs({
@@ -886,6 +905,13 @@ local function f_uiDefaults(ui)
 	}) do
 		f_defaults(t[1], {offset = {0, 0}, font = {-1}, scale = {1, 1}, text = t[2], layerno = t[3]})
 	end
+	-- The recording label takes what it leaves out from the demo label, except its strings.
+	local rec = f_defaults(f_node(ui, 'record'), {pos = ui.demo.pos})
+	f_defaults(f_node(rec, 'text'), {text = 'REC %s', dummy = 'REC DUMMY %s',
+		wait = 'REC - waiting for input (pause to stop)', dummywait = 'REC DUMMY - waiting for input (pause to stop)'})
+	for k, v in pairs(ui.demo.text) do
+		if rec.text[k] == nil and k ~= 'text' and k ~= 'TextData' then rec.text[k] = v end
+	end
 end
 
 --;---------- Anchors ----------
@@ -898,7 +924,7 @@ local function f_uiAnchors(ui)
 	local list = {}
 	for _, path in ipairs({
 		{'counter'}, {'totaltimer'}, {'currenttimer'}, {'repcounter'}, {'reset', 'text'}, {'success'},
-		{'allclear'}, {'textbox'}, {'menu'},
+		{'allclear'}, {'textbox'}, {'menu'}, {'record'},
 		{'title', 'vertical'}, {'steps', 'vertical'}, {'title', 'horizontal'}, {'steps', 'horizontal'},
 	}) do
 		local node = f_node(ui, unpack(path))
@@ -1278,10 +1304,10 @@ function dojo.f_parseFile(path, track, label)
 						end
 					elseif pfield == 'portrait.source' then
 						local v = val:gsub('"', '')
-						if v == 'system' or v == 'char' then
+						if v == 'system' or v == 'char' or v == 'dummy' then
 							pg.portrait.source = v
 						elseif v ~= '' then
-							warn('"' .. lesson.name .. '" has an unknown ' .. written .. ' (' .. v .. '); expected system or char.')
+							warn('"' .. lesson.name .. '" has an unknown ' .. written .. ' (' .. v .. '); expected system, char or dummy.')
 						end
 					else
 						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
@@ -1441,7 +1467,11 @@ function dojo.f_lessonsFor(charData, anyOnly)
 		elseif anyOnly then
 			return true
 		else
-			out[#out + 1] = main.f_tableCopy(l)
+			local copy = main.f_tableCopy(l)
+			-- Demo first (tutorials only) when its kind, Game Tutorial or Character Guides, isn't off; only
+			-- counts as first where demonstrations-only isn't in force (a Combined Tutorial with one only).
+			copy.demofirst = dojo.profile.system and dojo.t_demonstrations[(l.track == 'system' and l.showforchars == nil) and 'game' or 'chars'] ~= 'off'
+			out[#out + 1] = copy
 		end
 	end
 	if anyOnly then
@@ -1494,7 +1524,9 @@ local function f_enterTrack(track)
 	dojo.f_useProfile(dojo.t_profiles[tr.profile])
 	local p = dojo.profile
 	dojo.track = track
-	dojo.demoOnly = dojo.t_demoOnlyTracks[track] == true
+	-- Demonstrations-only: the track's kind is only; the Combined Tutorial mixes both, so needs both.
+	local demos = dojo.t_demonstrations
+	dojo.demoOnly = demos[track] == 'only' or (track == 'combined' and demos.game == 'only' and demos.chars == 'only')
 	dojo.gameStage = nil
 	main.motif.dialogue = false
 	main.roundTime = -1
@@ -1874,7 +1906,8 @@ function dojo.f_buildMatch()
 			f_layoutGlyphs(step)
 		end
 	end
-	-- Banner and fade countdowns; allclear is the All Clear banner's length.
+	-- Banner and fade countdowns; allclear is the All Clear banner's length; placed (set by a
+	-- finished fade) is the lesson whose start positions the pair were last put in.
 	dojo.draw = {
 		success = 0,
 		fade = 0,
@@ -2044,9 +2077,15 @@ local function f_drawHUD(ct)
 	end
 	local dm, dp = ui.demo, ui.demoprompt
 	if dojo.rec ~= nil then
-		local who = dojo.rec.pn == 2 and 'REC DUMMY' or 'REC'
-		local label = dojo.rec.phase == 'recording' and (who .. ' ' .. #dojo.rec.frames) or (who .. ' - waiting for input (pause to stop)')
-		f_drawText(dm.text, label, dm.pos[1], dm.pos[2])
+		local r, t = ui.record, ui.record.text
+		local label
+		if dojo.rec.phase == 'recording' then
+			label = (dojo.rec.pn == 2 and t.dummy or t.text):gsub('%%s', tostring(#dojo.rec.frames))
+		else
+			label = dojo.rec.pn == 2 and t.dummywait or t.wait
+		end
+		f_drawAnim(r.bg, r.pos[1], r.pos[2])
+		f_drawText(t, label, r.pos[1], r.pos[2])
 	elseif dojo.demo ~= nil then
 		f_drawAnim(dm.bg, dm.pos[1], dm.pos[2])
 		f_drawText(dm.text, dm.text.text, dm.pos[1], dm.pos[2])
@@ -2098,17 +2137,10 @@ local function f_drawHUD(ct)
 		f_drawText(tb.text, string.format(str, main.f_countSubstring(str, '_')),
 			math.floor(cx + tb.text.window[1] + tb.text.offset[1]),
 			math.floor(cy + tb.text.window[2] + tb.text.offset[2]), 'exact')
-		-- Portrait: P1's sprite (char) or Dojo's (system); cleared at round start.
+		-- Portrait: Dojo's sprite (system), P1's (char) or P2's (dummy); cleared at round start.
 		local por = tb.portrait
 		if por.AnimData == nil then
-			if por.source == 'char' then
-				local art = f_charArt(dojo.p1selref)
-				if art ~= nil then
-					f_anim(por, art.sff, art.anims)
-				end
-			elseif por.source == 'system' then
-				f_anim(por)
-			end
+			f_portraitAnim(por, por.source)
 		end
 		if por.AnimData ~= nil then
 			f_drawAnim(por, cx, cy)
@@ -2321,6 +2353,7 @@ local function f_fade()
 	dojo.draw.fade = dojo.draw.fade - 1
 	if dojo.draw.fade == 0 then
 		mapSet('_iksys_dojoCameraReset', 1)
+		dojo.draw.placed = dojo.data.currentlesson
 	end
 end
 
@@ -2371,11 +2404,12 @@ local function f_passLesson(ct)
 	d.successlesson = ct
 	if d.autoadvance then
 		d.currentlesson = ct + 1
-		-- Advancing is entering the next lesson, as f_gotoLesson does: reps start over, pages show again.
+		-- Advancing is entering the next lesson, as f_gotoLesson does: reps start over, pages and demo show again.
 		local nextLesson = d.lessons[ct + 1]
 		if nextLesson ~= nil then
 			nextLesson.repsdone = 0
 			nextLesson.pagesSeen = false
+			nextLesson.demoSeen = false
 		end
 	end
 	-- Spend the state in force, so a no-hit first step needs a new entry.
@@ -2763,7 +2797,8 @@ function dojo.f_matchLoop()
 		dojo.pages = nil
 		dojo.selectDirty = false
 		dojo.p1selref = nil
-		-- The textbox portrait is P1's; the next round may have someone else.
+		dojo.p2selref = nil
+		-- The textbox portrait is P1's or P2's; the next round may have someone else.
 		dojo.ui.textbox.portrait.AnimData = nil
 		lessonsExist = dojo.f_lessonsFor(start.f_getCharData(start.p[1].t_selected[1].ref), true)
 		-- Demonstrations-only: shield P1 from the first frame. Characters that buffer commands
@@ -2774,6 +2809,10 @@ function dojo.f_matchLoop()
 	end
 	if dojo.p1selref == nil and start.p[1].t_selected[1].ref ~= nil then
 		dojo.p1selref = start.p[1].t_selected[1].ref
+	end
+	local p2sel = start.p[2].t_selected[1]
+	if dojo.p2selref == nil and p2sel ~= nil and p2sel.ref ~= nil then
+		dojo.p2selref = p2sel.ref
 	end
 	if roundState() ~= 2 then
 		return
@@ -2891,10 +2930,18 @@ function dojo.f_matchLoop()
 			f_drawText(dojo.ui.currenttimer, (dojo.ui.currenttimer.text:gsub('%%s', f_clock(d.lessons[ct - 1].elapsedtime))))
 		end
 	end
-	-- Demonstrations-only: start the demo whenever a lesson is up without pages or demo.
-	if dojo.demoOnly and dojo.demo == nil and dojo.pages == nil and d.active and dojo.draw.success == 0
-		and dojo.draw.fade == 0 and d.lessons[ct] ~= nil and d.lessons[ct].demoscript ~= '' then
-		dojo.f_startDemo(ct, not d.demoOnlyPlayed)
+	-- A lesson up without pages or demo starts its demo: demonstrations-only every time, demonstrations
+	-- first once per entry (not in a speedrun), the player getting the lesson when it ends or is skipped.
+	local l = d.lessons[ct]
+	if dojo.demo == nil and dojo.pages == nil and d.active and dojo.draw.success == 0 and dojo.draw.fade == 0
+		and l ~= nil and l.demoscript ~= '' then
+		if dojo.demoOnly then
+			dojo.f_startDemo(ct, not d.demoOnlyPlayed)
+		elseif l.demofirst and not l.demoSeen and not dojo.f_speedrunEnabled() then
+			-- In place once a fade has put the pair where this lesson starts them; at match start, or
+			-- after an auto-advance with no ResetOnSuccess, it fades them into place first.
+			dojo.f_startDemo(ct, dojo.draw.placed == ct)
+		end
 	end
 
 	-- Judge P1's pass, then banner/fade/reset, then each helper's pass unless P1's cleared the lesson.
@@ -3569,7 +3616,7 @@ local function f_playSnd(snd)
 	end
 end
 
--- Show a page: build its portrait (system or char source) and play its sound.
+-- Show a page: build its portrait (system, char or dummy source) and play its sound.
 local function f_showPage(p, lesson)
 	local pg = lesson.pages[p.page]
 	if pg == nil then
@@ -3585,15 +3632,8 @@ local function f_showPage(p, lesson)
 	if spr ~= nil or (anim ~= nil and anim >= 0) then
 		local node = {spr = spr, anim = anim, offset = por.offset, scale = por.scale, facing = por.facing,
 			layerno = por.layerno, window = por.window}
-		if (pp.source or por.source) ~= 'char' then
-			f_anim(node)
+		if f_portraitAnim(node, pp.source or por.source) then
 			p.portrait = node
-		else
-			local art = f_charArt(dojo.p1selref)
-			if art ~= nil then
-				f_anim(node, art.sff, art.anims)
-				p.portrait = node
-			end
 		end
 	end
 	f_playSnd(pg.snd or dojo.ui.instructions.page.snd)
@@ -3939,7 +3979,10 @@ function dojo.f_startDemo(index, inPlace)
 	end
 	if not inPlace then
 		-- Ends any demo already running, handing its remap back, before this one takes P1.
+		-- Not a lesson jump, so the run's clock stays shown if it was.
+		local shown = dojo.data.displaytimers.totaltimer
 		dojo.f_gotoLesson(index, false, true)
+		dojo.data.displaytimers.totaltimer = shown
 	else
 		-- No fade, but set the lesson up again so the dummy restarts with the demo.
 		if dojo.pages ~= nil then
@@ -3956,7 +3999,7 @@ function dojo.f_startDemo(index, inPlace)
 	player(2)
 	mapSet('_iksys_dojoDirection', 0)
 	player(1)
-	lesson.pagesSeen = true
+	lesson.pagesSeen, lesson.demoSeen = true, true
 	dojo.demo = {lesson = index, phase = 'waiting', tail = 0, neutral = 0, wait = 0}
 	if dojo.data ~= nil then
 		dojo.data.demoOnlyPlayed = true
@@ -4051,8 +4094,12 @@ function dojo.f_endDemo(restart, keepShield)
 	dojo.demo = nil
 	dojo.f_stopScript(1)
 	if restart and dojo.data ~= nil and dojo.data.lessons[dm.lesson] ~= nil then
+		-- Not a lesson jump: the run's clock stays shown if it was, and the pages and demo are done.
+		local shown = dojo.data.displaytimers.totaltimer
 		dojo.f_gotoLesson(dm.lesson, false, true)
-		dojo.data.lessons[dm.lesson].pagesSeen = true
+		dojo.data.displaytimers.totaltimer = shown
+		local l = dojo.data.lessons[dm.lesson]
+		l.pagesSeen, l.demoSeen = true, true
 	end
 end
 
@@ -4061,17 +4108,27 @@ end
 dojo.recordEnabled = f_bool(dojo.ini.Config.RecordDemo, false)
 dojo.recordPath = 'save/dojo_demo.txt'
 
---;---------- Demonstrations only ----------
--- Per-track demonstrations-only switches; TutorialDemonstrationsOnly fills in for one left out.
-dojo.t_demoOnlyTracks = {}
-for track, key in pairs({game = 'GameTutorialDemonstrationsOnly', chars = 'CharacterGuidesDemonstrationsOnly'}) do
-	local v = dojo.ini.Config[key]
-	if v == nil or v == '' then
-		v = dojo.ini.Config.TutorialDemonstrationsOnly
+--;---------- Demonstrations: off, first or only ----------
+-- Per kind of lesson (game, chars): first plays a lesson's demo once on entry, then the player has a go;
+-- only shows the demos and never hands over. A key left out falls back to the old true | false keys.
+dojo.t_demonstrations = {}
+for kind, key in pairs({game = 'GameTutorialDemonstrations', chars = 'CharacterGuidesDemonstrations'}) do
+	local v = tostring(dojo.ini.Config[key] or ''):lower():match('^%s*(.-)%s*$')
+	for _, old in ipairs({key .. 'Only', 'TutorialDemonstrationsOnly'}) do
+		local ov = dojo.ini.Config[old]
+		if v == '' and ov ~= nil and ov ~= '' then
+			v = f_bool(ov, false) and 'only' or 'off'
+			print('Dojo: [Config] ' .. old .. ' has been replaced by ' .. key .. ' = off | first | only; please update config.ini.')
+		end
 	end
-	dojo.t_demoOnlyTracks[track] = f_bool(v, false)
+	if v ~= 'first' and v ~= 'only' then
+		if v ~= '' and f_bool(v, true) then
+			print('Dojo: [Config] ' .. key .. ' is off, first or only; "' .. v .. '" is read as off.')
+		end
+		v = 'off'
+	end
+	dojo.t_demonstrations[kind] = v
 end
-dojo.t_demoOnlyTracks.combined = dojo.t_demoOnlyTracks.game and dojo.t_demoOnlyTracks.chars
 
 -- Frames to script text, merging identical runs; the inverse of f_parseScript.
 local function f_scriptText(frames)
@@ -4132,7 +4189,7 @@ function dojo.f_finishRecording(restart)
 	if rec.pn == 2 and restart ~= false and dojo.data ~= nil and #dojo.data.lessons > 0 then
 		local ct = math.min(dojo.data.currentlesson, #dojo.data.lessons)
 		dojo.f_gotoLesson(ct, false, true)
-		dojo.data.lessons[ct].pagesSeen = true
+		dojo.data.lessons[ct].pagesSeen, dojo.data.lessons[ct].demoSeen = true, true
 	end
 	local f = rec.frames
 	-- Trim empty leading/trailing frames and the start press that ended the take.
@@ -4352,9 +4409,10 @@ function dojo.f_gotoLesson(index, keepTimer, noMenu)
 	dojo.draw.success = 0
 	dojo.data.lessons[index].complete = false
 	dojo.data.lessons[index].active = false
-	-- Entering a lesson starts its repetitions over and shows its pages again.
+	-- Entering a lesson starts its repetitions over and shows its pages (and demonstrations-first demo) again.
 	dojo.data.lessons[index].repsdone = 0
 	dojo.data.lessons[index].pagesSeen = false
+	dojo.data.lessons[index].demoSeen = false
 	dojo.data.active = false
 	dojo.data.allclear = false
 	if keepTimer then

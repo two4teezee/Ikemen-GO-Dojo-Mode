@@ -60,6 +60,7 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
     - [Blocking, blocked moves and the Dummy's State](#blocking-blocked-moves-and-the-dummys-state)
   - [Input scripts: demos and dummy routines](#input-scripts-demos-and-dummy-routines)
   - [Recording a demo](#recording-a-demo)
+  - [Demonstrations first](#demonstrations-first)
   - [Demonstrations only](#demonstrations-only)
   - [Projectiles and helpers](#projectiles-and-helpers)
 - [Playing](#playing)
@@ -144,7 +145,7 @@ Set these parameters to better organize your trials or parameters, or to force s
 | `page.N.text` | multilingual text | — | The body of instruction page N. Pages are shown in order when it starts, and play is held until they've been read. Write `\n` for a line break. |
 | `page.N.portrait.spr` | group, number | `instructions.portrait.spr` | A sprite to show as page N's portrait instead of the default. `-1` shows none on this page. |
 | `page.N.portrait.anim` | action number | `instructions.portrait.anim` | An action to show as page N's portrait instead. Setting either `spr` or `anim` on a page replaces both defaults. |
-| `page.N.portrait.source` | `system`, `char` | `instructions.portrait.source` | Where page N's portrait comes from: the module's own sprites and actions, or P1's own `.sff` and `.air`. |
+| `page.N.portrait.source` | `system`, `char`, `dummy` | `instructions.portrait.source` | Where page N's portrait comes from: the module's own sprites and actions, P1's own `.sff` and `.air`, or the dummy's (P2's). |
 | `page.N.snd` | group, number | `instructions.page.snd` | A sound played when page N is shown. `-1` plays nothing. |
 | `hint` | multilingual text | — | Help shown once the player has failed it `hintafter` times. |
 | `hintafter` | whole number | `0` | How many failures before the hint appears. `0` shows it from the start. |
@@ -278,8 +279,16 @@ demoscript = 3:D, 2:D+F, 2:F+x, 1:_
 
 Set `RecordDemo` back to `false` before you ship.
 
+### Demonstrations first
+With `GameTutorialDemonstrations = first` in `config.ini`, each Game Tutorial lesson is demonstrated before the player has a go. `CharacterGuidesDemonstrations = first` does the same for Character Guides. In the Combined Tutorial each lesson follows the key for its kind: game-wide lessons the Game Tutorial's, character lessons (and game-wide ones narrowed with `showforchars`) the Character Guides'. There, `only` counts as `first` unless both keys are `only` (see [Demonstrations only](#demonstrations-only)). Trials is unaffected.
+
+- On entering a lesson, its instruction pages show first, then its `demoscript` plays once under the DEMO banner, as Watch Demo plays it. When the demo ends, or the player presses the menu's done or cancel key, the lesson restarts with the controller back on.
+- The demo plays each time the lesson is entered: picked from the list, reached with Next, Previous or Restart, or by auto-advance. A failed attempt or the reset button doesn't replay it; Watch Demo stays in the pause menu for that.
+- A lesson without a `demoscript` is played as usual. Nothing is left out of the list, and clears, gating and records work as normal.
+- There is no demo during a speedrun.
+
 ### Demonstrations only
-With `GameTutorialDemonstrationsOnly = true` in `config.ini`, the Game Tutorial only shows lessons; the player never plays them. `CharacterGuidesDemonstrationsOnly = true` does the same for Character Guides. The Combined Tutorial is demonstrations-only only when both are `true`, since it mixes the two kinds of lesson. Trials is unaffected. The old single `TutorialDemonstrationsOnly` key is still read for either one left out.
+With `GameTutorialDemonstrations = only` in `config.ini`, the Game Tutorial only shows lessons; the player never plays them. `CharacterGuidesDemonstrations = only` does the same for Character Guides. The Combined Tutorial is demonstrations-only only when both are `only`, since it mixes the two kinds of lesson. Trials is unaffected. The old `true | false` keys `GameTutorialDemonstrationsOnly`, `CharacterGuidesDemonstrationsOnly` and `TutorialDemonstrationsOnly` are still read for a key left out, `true` meaning `only`; the console asks for config.ini to be updated.
 
 - Each lesson shows its instruction pages, then plays its `demoscript` on a loop under the DEMO banner. The player's controller stays off.
 - On the pages, the menu's done key turns the page and the cancel key goes back one.
@@ -421,8 +430,8 @@ A path that can't be loaded prints a warning and falls back to the select screen
 | `TutorialStage` | tutorials | A stage always used. Blank: picked on the select screen. A game-wide lesson can override it with `stage`. |
 | `SystemTutorial` | tutorials | Game-wide lesson files, comma-separated, relative to the Ikemen folder. Blank: character lessons only. |
 | `RecordDemo` | all | `true` adds Record Demo and Record Dummy to the pause menus. For authors; leave it `false` when shipping. |
-| `GameTutorialDemonstrationsOnly` | tutorials | `true` turns the Game Tutorial into a walkthrough the player watches rather than plays (see [Demonstrations only](#demonstrations-only)). Default `false`. |
-| `CharacterGuidesDemonstrationsOnly` | tutorials | The same for Character Guides. The Combined Tutorial follows suit only when both are `true`. Default `false`. |
+| `GameTutorialDemonstrations` | tutorials | `off`, `first` or `only`. `first` plays each lesson's demonstration once when the lesson is entered, then hands the lesson to the player (see [Demonstrations first](#demonstrations-first)). `only` turns the Game Tutorial into a walkthrough the player watches rather than plays (see [Demonstrations only](#demonstrations-only)). Default `off`. Replaces `GameTutorialDemonstrationsOnly`. |
+| `CharacterGuidesDemonstrations` | tutorials | The same for Character Guides. The Combined Tutorial is demonstrations-only when both are `only`; otherwise each of its lessons is demonstrated first when the key for its kind isn't `off`. Default `off`. Replaces `CharacterGuidesDemonstrationsOnly`. |
 
 **`[Gating]`** opens a source's files one entry at a time: each entry is locked until the one before it, from the same file, has been cleared. 
 Locked entries are shown but can't be selected until the prior is cleared.
@@ -454,7 +463,7 @@ Key names are mode-neutral. The older spellings are still read in any section, s
 | `counter.*`, `totaltimer.*`, `currenttimer.*`, `reset.*` | The counter, the timers and the position-reset reminder (d+w). |
 | `textbox.*` | `textbox`, with an optional portrait. |
 | `instructions.*` | The instruction pages: overlay, title, wrapped body text that types itself out, page number, prompt, portrait and page sound. Pages can override the portrait and sound. |
-| `hint.*`, `repcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*` | The hint, the repetition counter, the DEMO banner (REC while recording), the prompt pointing at Watch Demo, and the controls prompt under a demonstrations-only demo. |
+| `hint.*`, `repcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*`, `record.*` | The hint, the repetition counter, the DEMO banner, the prompt pointing at Watch Demo, the controls prompt under a demonstrations-only demo, and the REC label with its frame count while recording (keys it leaves out come from `demo.*`). |
 | `success.*`, `allclear.*` | The banners for a clear and for clearing everything. |
 | `menu.*` | The list: rows, cursor, filter banner, cleared/uncleared/locked markers, best times, scroll arrows. |
 | `selscreenpalfx.*`, `fadein.*`, `fadeout.*` | Greying out characters with nothing to play, and the reposition fade. |

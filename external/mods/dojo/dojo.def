@@ -381,7 +381,7 @@ currenttimer.font.height = -1
 currenttimer.text.trials = "Current Trial: %s"
 currenttimer.text.tutorial = "Lesson Time: %s"
 
-repcounter.anchor = center
+repcounter.anchor = right
 repcounter.pos = 1270, 670
 repcounter.text.font = 1,0,-1
 repcounter.text.scale = 2,2
@@ -420,7 +420,7 @@ reset.text.text = "Hit d + w to reset position"
 ; textbox.bg.*: optional background displayed behind text but over overlay; standard options for background elements, etc.
 ; textbox.front.*: optional background displayed in front of text; standard options for background elements, etc.
 ; textbox.portrait.*: allows a portrait to be drawn with or in the textbox. One portrait for every step: spr (group, number), offset, window, facing and scale.
-; textbox.portrait.source: "system" | "char" - whether the portrait is drawn from the system.sff or the character's own sff (default: "char")
+; textbox.portrait.source: "system" | "char" | "dummy" - whether the portrait is drawn from the module's own sprites, P1's own sff, or the dummy's (P2's) own sff (default: "char")
 ; --------------------------------------------------------------------------
 textbox.visible = true
 textbox.anchor = right
@@ -552,7 +552,7 @@ allclear.front.layerno = 0
 ; instructions.title.*: font, scale, color, height, etc. for the title text
 ; instructions.text.*: font, scale, color, height, etc. for the body text
 ; instructions.page.*: font, scale, color, height, etc. for the page number text
-; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air.
+; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air; "dummy" from the dummy's (P2's) own sff and air (default: "system").
 ; instructions.prompt.*: font, scale, color, height, etc. for the prompt text
 ; instructions.front.*: optional foreground displayed in front of text; standard options for foreground elements, etc.
 ; 
@@ -560,7 +560,7 @@ allclear.front.layerno = 0
 ; instructions.text.drawspeed: frames per character as the text types out; 0 shows it at once.
 ; instructions.snd: played when the pages open (dojo.snd if shipped, else system.snd).
 ; instructions.page.snd: played each time a page is shown, the first one included, from the same place. A page can play its own instead with page.N.snd.
-; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air.
+; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air; "dummy" from the dummy's (P2's) own sff and air (default: "system").
 ; --------------------------------------------------------------------------
 instructions.pos = 0,0
 instructions.snd = -1,0
@@ -600,7 +600,7 @@ instructions.page.text = "%s/%t"
 instructions.page.layerno = 2
 instructions.page.snd = -1,0
 
-instructions.portrait.source = "char" ; valid options are "system" or "char"
+instructions.portrait.source = "char" ; valid options are "system", "char" or "dummy"
 instructions.portrait.spr = 9000,1
 instructions.portrait.anim = -1
 instructions.portrait.offset = 300,300
@@ -647,7 +647,7 @@ hint.bg.layerno = 0
 ; demo.text.*: specify text, offset, font type, scale, and display time to indicate that a demo is playing
 ; demo.bg.*: background displayed behind text; standard options for background elements, etc.
 ; demoprompt.*: shows text when demoafter has been specified - lets the player know there is a demo they can watch
-; demoonlyprompt.*: shows text while a demo plays out during a lesson when TutorialDemonstrationOnly = true
+; demoonlyprompt.*: shows text while a demo plays out during a lesson when demonstrations are only (config.ini GameTutorialDemonstrations / CharacterGuidesDemonstrations = only)
 ; --------------------------------------------------------------------------
 demo.pos = 640,0
 
@@ -676,6 +676,35 @@ demoonlyprompt.text.scale = 2,2
 demoonlyprompt.text.font.height = -1
 demoonlyprompt.text.text = "Press any button: next lesson"
 demoonlyprompt.text.last = "Press any button: lesson list"
+
+; RECORDING ----------------------------------------------------------------
+; Shown while Record Demo or Record Dummy captures input (config.ini RecordDemo = true).
+; Anything left out here is taken from demo.* above (pos, text offset, font, scale).
+;
+; record.anchor: left | center | right - which edge of the screen the label is anchored to (default: from pos - left third, middle or right third).
+; record.pos: local origin from which the label and its background are drawn.
+; record.text.text: while recording P1; %s is the number of frames recorded so far
+; record.text.dummy: while recording the dummy (P2); %s is the number of frames recorded so far
+; record.text.wait: before P1's first input has been pressed
+; record.text.dummywait: before the dummy's first input has been pressed
+; record.bg.*: background displayed behind text
+; --------------------------------------------------------------------------
+record.anchor = center
+record.pos = 1270, 670
+
+record.text.offset = 0,0
+record.text.font = 1,0,-1
+record.text.scale = 2,2
+record.text.font.height = -1
+record.text.text = "Recording Player: %s"
+record.text.dummy = "Recording Dummy: %s"
+record.text.wait = "Recording Player - waiting for input (pause to stop)"
+record.text.dummywait = "Recording Dummy - waiting for input (pause to stop)"
+
+record.bg.offset = 0,0
+record.bg.spr =
+record.bg.anim = -1
+record.bg.layerno = 0
 
 ; TRIAL SELECT MENU --------------------------------------------------------
 ; Graphical elements for trial or tutorial selection. The menu is drawn over
