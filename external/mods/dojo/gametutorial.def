@@ -149,3 +149,30 @@ step.1.guard = high
 step.2.text = Block the crouching attack
 step.2.glyphs = _DB
 step.2.guard = low
+
+; -------------------------------------------------------------------------
+; stickysteps keeps passed steps passed, so these punches don't have to combo.
+; Each step.N.repeat needs stickysteps. The last step is condensed (two states
+; in one step), so its two punches do have to combo.
+
+[Lesson, Punches]
+chapter = Offence
+stickysteps = true
+page.1.text = Practise each punch on its own, then put them together. The punches only need to combo in the last step.
+hint = For the last step, press the strong punch as soon as the light one hits.
+hintafter = 2
+
+dummypos = close
+
+step.1.text = Light punch
+step.1.glyphs = ^X
+step.1.stateno = 200
+step.1.repeat = 3
+step.2.text = Strong punch
+step.2.glyphs = ^Y
+step.2.stateno = 210
+step.2.repeat = 3
+step.3.text = Light punch, then strong punch
+step.3.glyphs = ^X_-^Y
+step.3.stateno = 200, 210
+step.3.hitcount = 1, 1

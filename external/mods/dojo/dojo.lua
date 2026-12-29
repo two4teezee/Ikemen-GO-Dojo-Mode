@@ -887,8 +887,10 @@ local function f_uiDefaults(ui)
 	f_defaults(f_node(ui, 'demoonlyprompt'), {pos = {cx, ly - 80}})
 	f_defaults(f_node(ui, 'demoonlyprompt', 'text'), {last = 'Confirm: lesson list    Back: instructions'})
 	f_defaults(f_node(ui, 'repcounter'), {pos = {cx, 40}})
-	-- pos alone places the rep counter; its text offset is ignored.
+	f_defaults(f_node(ui, 'steprepcounter'), {pos = {cx, 60}})
+	-- pos alone places the rep counters; their text offset is ignored.
 	f_node(ui, 'repcounter', 'text').offset = {0, 0}
+	f_node(ui, 'steprepcounter', 'text').offset = {0, 0}
 	for _, n in ipairs({f_node(ins, 'bg'), f_node(ins, 'front'), f_node(ui, 'hint', 'bg'), f_node(ui, 'demo', 'bg'), f_node(ui, 'record', 'bg')}) do
 		f_defaults(n, {offset = {0, 0}, layerno = 2})
 	end
@@ -902,11 +904,16 @@ local function f_uiDefaults(ui)
 		{f_node(ui, 'demoprompt', 'text'), 'Pause and pick Watch Demo to see it done'},
 		{ui.demoonlyprompt.text, 'Confirm: next lesson    Back: instructions'},
 		{ui.repcounter.text, '%s/%t'},
+		{ui.steprepcounter.text, '%s/%t'},
 	}) do
 		f_defaults(t[1], {offset = {0, 0}, font = {-1}, scale = {1, 1}, text = t[2], layerno = t[3]})
 	end
 	-- The recording label takes what it leaves out from the demo label, except its strings.
-	local rec = f_defaults(f_node(ui, 'record'), {pos = ui.demo.pos})
+	local rec = f_node(ui, 'record')
+	if rec.pos == nil and rec.anchor == nil then
+		rec.anchor = ui.demo.anchor
+	end
+	f_defaults(rec, {pos = ui.demo.pos})
 	f_defaults(f_node(rec, 'text'), {text = 'REC %s', dummy = 'REC DUMMY %s',
 		wait = 'REC - waiting for input (pause to stop)', dummywait = 'REC DUMMY - waiting for input (pause to stop)'})
 	for k, v in pairs(ui.demo.text) do
@@ -922,9 +929,11 @@ local t_anchorFactor = {left = 0, center = 0.5, right = 1}
 local function f_uiAnchors(ui)
 	local lx = ui.localcoord[1]
 	local list = {}
+	local factors = {}
 	for _, path in ipairs({
-		{'counter'}, {'totaltimer'}, {'currenttimer'}, {'repcounter'}, {'reset', 'text'}, {'success'},
+		{'counter'}, {'totaltimer'}, {'currenttimer'}, {'repcounter'}, {'steprepcounter'}, {'reset', 'text'}, {'success'},
 		{'allclear'}, {'textbox'}, {'menu'}, {'record'},
+		{'instructions'}, {'hint'}, {'demo'}, {'demoprompt'}, {'demoonlyprompt'},
 		{'title', 'vertical'}, {'steps', 'vertical'}, {'title', 'horizontal'}, {'steps', 'horizontal'},
 	}) do
 		local node = f_node(ui, unpack(path))
@@ -934,7 +943,8 @@ local function f_uiAnchors(ui)
 			if t_anchorFactor[a] == nil then
 				a = (pos[1] <= lx / 3 and 'left') or (pos[1] >= lx * 2 / 3 and 'right') or 'center'
 			end
-			list[#list + 1] = {t = pos, i = 1, orig = pos[1], factor = t_anchorFactor[a]}
+			factors[node] = t_anchorFactor[a]
+			list[#list + 1] = {t = pos, i = 1, orig = pos[1], factor = factors[node]}
 		end
 	end
 	for _, w in ipairs({
@@ -949,6 +959,14 @@ local function f_uiAnchors(ui)
 			list[#list + 1] = {t = t, i = 1, orig = t[1], factor = 0}
 			list[#list + 1] = {t = t, i = 3, orig = t[3], factor = 1}
 		end
+	end
+	-- An instructions overlay as wide as the canvas stays that wide; its window is relative to the
+	-- moving pos, so each edge takes that shift back out. A narrower one just moves with the pages.
+	local ins = ui.instructions
+	local w, x, f = ins.overlay.window, ins.pos[1], factors[ins]
+	if x + w[1] <= 0 and x + w[3] >= lx then
+		list[#list + 1] = {t = w, i = 1, orig = w[1], factor = -f}
+		list[#list + 1] = {t = w, i = 3, orig = w[3], factor = 1 - f}
 	end
 	return list
 end
@@ -1060,6 +1078,7 @@ local function f_newLesson(name)
 		stage = nil, -- Game Tutorial: forced stage (select.def spelling)
 		reps = 1,        -- clears needed (lesson.repeat)
 		repsdone = 0,
+		stickysteps = false, -- passed steps stay passed; each step is judged on its own
 		hint = "",
 		hintafter = 0,   -- failures before the hint shows; 0 = shown from the start
 		demoafter = 0,   -- failures before the demo is offered; 0 = never offered
@@ -1075,6 +1094,8 @@ end
 local function f_newStep()
 	return {
 		numofmicrosteps = 1,
+		reps = 1,        -- times the step must be done (step.N.repeat, stickysteps only)
+		repsdone = 0,
 		text = "",
 		glyphs = "",
 		stateno = {},
@@ -1145,6 +1166,10 @@ function dojo.f_parseFile(path, track, label)
 				else
 					local step = s.step
 					step.text = f_pickLang(s.text, lang) or ''
+					if step.reps > 1 and not lesson.stickysteps then
+						warn('"' .. lesson.name .. '" sets step.' .. n .. '.repeat, which needs stickysteps = true; it is ignored.')
+						step.reps = 1
+					end
 					-- Microstep count from the id lists; unset microstep fields get defaults.
 					step.numofmicrosteps = math.max(1, #step.stateno, #step.animno, #step.projid, #step.p2stateno, #step.guard)
 					for k = 1, step.numofmicrosteps, 1 do
@@ -1255,6 +1280,13 @@ function dojo.f_parseFile(path, track, label)
 						-- declared but empty: leave the default
 					elseif field == 'glyphs' then
 						step.glyphs = raw
+					elseif field == 'repeat' then
+						local n = tonumber(val)
+						if n ~= nil and n >= 1 and n == math.floor(n) then
+							step.reps = n
+						else
+							warn('"' .. lesson.name .. '" has an invalid ' .. written .. ' (' .. val .. '). Expected a whole number, 1 or more.')
+						end
 					elseif t_stepIdLists[field] then
 						-- '1, 2|3' -> {{1}, {2, 3}}
 						step[field] = f_split(val, function(id) return f_split(id, tonumber, '|') end)
@@ -1400,6 +1432,8 @@ function dojo.f_parseFile(path, track, label)
 						lesson[f] = raw
 					elseif f == 'dummyscriptloop' then
 						lesson.dummyscriptloop = f_bool(val, false)
+					elseif f == 'stickysteps' then
+						lesson.stickysteps = f_bool(val, false)
 					else
 						warn('unknown key ' .. written .. ' on line ' .. lineno .. '.')
 					end
@@ -2075,6 +2109,13 @@ local function f_drawHUD(ct)
 		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(lesson.repsdone or 0)):gsub('%%t', tostring(lesson.reps))),
 			rep.pos[1], rep.pos[2])
 	end
+	-- The current step's repetitions; a demo passes each step on one.
+	local step = lesson.steps[d.currentlessonstep]
+	if not demoHud and step ~= nil and step.reps > 1 then
+		local rep = ui.steprepcounter
+		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(step.repsdone)):gsub('%%t', tostring(step.reps))),
+			rep.pos[1], rep.pos[2])
+	end
 	local dm, dp = ui.demo, ui.demoprompt
 	if dojo.rec ~= nil then
 		local r, t = ui.record, ui.record.text
@@ -2357,21 +2398,39 @@ local function f_fade()
 	end
 end
 
+-- Zero a step's hits.
+local function f_clearStepHits(step)
+	for k = 1, step.numofmicrosteps do
+		step.stephitscount[k] = 0
+		step.comboCountonstep[k] = 0
+	end
+end
+
+-- Zero every step's hits and repetitions.
+local function f_clearSteps(lesson)
+	for _, s in ipairs(lesson.steps) do
+		f_clearStepHits(s)
+		s.repsdone = 0
+	end
+	dojo.data.performed = true
+end
+
 -- Restart lesson index from step one; failed counts toward hintafter and demoafter (not in a demo).
-function dojo.f_restartAttempt(index, failed)
+-- keepSteps: only the current step's attempt is lost, not passed steps or repetitions.
+function dojo.f_restartAttempt(index, failed, keepSteps)
 	local d = dojo.data
 	local lesson = d.lessons[index]
 	if failed and dojo.demo == nil and not dojo.demoOnly then
 		lesson.fails = (lesson.fails or 0) + 1
 	end
 	d.nohitinstance = d.stateinstance
-	d.currentlessonstep, d.currentlessonmicrostep = 1, 1
-	for _, s in ipairs(lesson.steps) do
-		for k = 1, s.numofmicrosteps do
-			s.stephitscount[k] = 0
-			s.comboCountonstep[k] = 0
-		end
+	if keepSteps then
+		f_clearStepHits(lesson.steps[d.currentlessonstep])
+	else
+		d.currentlessonstep = 1
+		f_clearSteps(lesson)
 	end
+	d.currentlessonmicrostep = 1
 	d.comboCounter = 0
 	d.validfortickcount, d.windowExpired = 0, false
 	d.stringUnit = nil
@@ -2408,6 +2467,7 @@ local function f_passLesson(ct)
 		local nextLesson = d.lessons[ct + 1]
 		if nextLesson ~= nil then
 			nextLesson.repsdone = 0
+			f_clearSteps(nextLesson)
 			nextLesson.pagesSeen = false
 			nextLesson.demoSeen = false
 		end
@@ -2431,6 +2491,64 @@ local function f_passLesson(ct)
 	if dojo.draw.success == 0 and d.currentlesson <= #d.lessons then
 		lesson.active = false
 		d.active = false
+	end
+end
+
+-- Step cts's last microstep (ctms) was met: count the repetition, or move past the step, and past the
+-- lesson when it was the last.
+local function f_passStep(ct, cts, ctms)
+	local d = dojo.data
+	local lesson = d.lessons[ct]
+	local step = lesson.steps[cts]
+	d.currentlessonmicrostep = 1
+	d.validfortickcount = step.validfortickcount[ctms] or 0
+	d.windowExpired = false
+	if lesson.stickysteps then
+		-- No link to the next step, so no window; and the helper passes don't judge this frame again.
+		d.validfortickcount = 0
+		d.passframe = d.frame
+		f_clearStepHits(step)
+		step.repsdone = step.repsdone + 1
+		-- The next repetition needs the move done again. A demo passes the step on one.
+		d.performed = step.repsdone >= step.reps or dojo.demo ~= nil or dojo.demoOnly == true
+		if not d.performed then
+			return
+		end
+		step.repsdone = 0
+	end
+	d.currentlessonstep = cts + 1
+	if d.currentlessonstep > #lesson.steps then
+		f_passLesson(ct)
+	end
+end
+
+-- Mark the step's move as done again when P1, or the helper in force, newly enters one of its states.
+local function f_trackPerformed(helper, step)
+	local d = dojo.data
+	local sn, fresh = stateNo(), false
+	if helper == nil then
+		fresh = d.stateinstance ~= d.performedinstance
+		d.performedinstance = d.stateinstance
+	else
+		d.helperstates = d.helperstates or {}
+		local hid, st = id(), time()
+		local last = d.helperstates[hid]
+		fresh = last == nil or last.sn ~= sn or st < last.st
+		d.helperstates[hid] = {sn = sn, st = st}
+	end
+	if not fresh then
+		return
+	end
+	local want = step.stateno[1]
+	if want == nil or #want == 0 then
+		d.performed = true
+		return
+	end
+	for _, s in ipairs(want) do
+		if s == sn then
+			d.performed = true
+			return
+		end
 	end
 end
 
@@ -2499,6 +2617,7 @@ end
 local function f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
 	local d, ev = dojo.data, dojo.data.ev or {}
 	local step = d.lessons[ct].steps[cts]
+	local sticky = d.lessons[ct].stickysteps
 	local happened, failed = false, false
 	if step.guard[ctms] ~= nil then
 		local want = step.guard[ctms]
@@ -2531,11 +2650,16 @@ local function f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
 		else
 			happened = ev.guardedFrame == d.frame and statecheck and animcheck
 		end
-		-- Blockstring: each isguarded unit must land before the dummy leaves blockstun.
+		-- A repetition needs the move done again, not another hit of the same one.
+		if sticky and ctms == 1 and (step.stephitscount[1] or 0) == 0 and d.performed == false then
+			happened = false
+		end
+		-- Blockstring: each isguarded unit must land before the dummy leaves blockstun (with stickysteps,
+		-- only within one step).
 		local ps, pm = nil, nil
 		if ctms > 1 then
 			ps, pm = step, ctms - 1
-		elseif cts > 1 then
+		elseif cts > 1 and not sticky then
 			ps = d.lessons[ct].steps[cts - 1]
 			pm = ps.numofmicrosteps
 		end
@@ -2554,7 +2678,7 @@ local function f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
 		happened = ev.p2Frame == d.frame
 	end
 	if failed or (not happened and d.windowExpired) then
-		dojo.f_restartAttempt(ct, true)
+		dojo.f_restartAttempt(ct, true, sticky)
 		return
 	end
 	if happened and f_p2StateOk(step, ctms) then
@@ -2568,11 +2692,7 @@ local function f_judgeEventStep(ct, cts, ctms, statecheck, animcheck)
 			d.windowExpired = false
 			d.comboCounter = comboCount()
 			if d.currentlessonmicrostep > step.numofmicrosteps then
-				d.currentlessonmicrostep = 1
-				d.currentlessonstep = cts + 1
-				if d.currentlessonstep > #d.lessons[ct].steps then
-					f_passLesson(ct)
-				end
+				f_passStep(ct, cts, ctms)
 			end
 		end
 	end
@@ -2585,6 +2705,13 @@ local function f_judge(helper, ct, cts, ctms)
 		return
 	end
 	local step = d.lessons[ct].steps[cts]
+	local sticky = d.lessons[ct].stickysteps
+	if sticky and (d.passframe == d.frame or cts ~= d.currentlessonstep or ctms ~= d.currentlessonmicrostep) then
+		-- An earlier pass this frame already moved on.
+		return
+	end
+	-- Whether an attempt is under way before this microstep's own hits.
+	local begun = ctms > 1 or (cts > 1 and not sticky)
 	if step.hitcount[ctms] == nil then
 		step.hitcount[ctms] = -1
 	end
@@ -2606,6 +2733,10 @@ local function f_judge(helper, ct, cts, ctms)
 		end
 	end
 	player(1)
+	if sticky and ctms == 1 and comboCount() < d.comboCounter then
+		-- The combo that passed the last step ended: the next one counts from its first hit.
+		d.comboCounter = comboCount()
+	end
 	local newhit = comboCount() > d.comboCounter
 	-- One state entry satisfies one no-hit step, not one per frame.
 	local newstate = d.stateinstance ~= d.nohitinstance
@@ -2613,6 +2744,12 @@ local function f_judge(helper, ct, cts, ctms)
 	local isprojstep = step.isproj[ctms] or step.projid[ctms] ~= nil
 	if helper ~= nil then
 		helperIndex(helper)
+	end
+	-- A repetition needs the move done again, not another hit of the same one.
+	local performed = true
+	if sticky then
+		f_trackPerformed(helper, step)
+		performed = d.performed ~= false or ctms > 1 or (step.stephitscount[1] or 0) > 0
 	end
 	-- A projectile remembers the state it was fired from.
 	for i = 0, numProj() - 1 do
@@ -2689,7 +2826,7 @@ local function f_judge(helper, ct, cts, ctms)
 	for i = 1, step.validforvar ~= nil and #step.validforvar or 0 do
 		varsok = varsok and var(step.validforvar[i]) == step.validforval[i]
 	end
-	if (maincharcheck or projcheck or helpercheck) and varsok and f_p2StateOk(step, ctms) then
+	if (maincharcheck or projcheck or helpercheck) and performed and varsok and f_p2StateOk(step, ctms) then
 		if step.hitcount[ctms] >= 1 then
 			if step.stephitscount[ctms] == 0 then
 				step.comboCountonstep[ctms] = comboCount()
@@ -2711,33 +2848,27 @@ local function f_judge(helper, ct, cts, ctms)
 					d.windowExpired = false
 					d.comboCounter = comboCount()
 				elseif ((comboCount() == 0 and step.hitcount[ctms] ~= 0) and d.validfortickcount == 0) or (d.validfortickcount > 0 and comboCount() > d.comboCounter) then
-					dojo.f_restartAttempt(ct, ((cts > 1 or ctms > 1) and d.comboCounter > 0) or step.stephitscount[ctms] > 0)
+					dojo.f_restartAttempt(ct, (begun and d.comboCounter > 0) or step.stephitscount[ctms] > 0, sticky)
 				end
 			end
 			-- Past the last microstep: next step; past the last step: lesson passed.
 			if d.currentlessonmicrostep > step.numofmicrosteps then
-				d.currentlessonmicrostep = 1
-				d.currentlessonstep = cts + 1
 				if step.hitcount[ctms] ~= 0 and comboCount() == 0 and comboCount() == d.comboCounter then
 					d.comboCounter = d.comboCounter + 1
 				else
 					d.comboCounter = comboCount()
 				end
-				d.validfortickcount = step.validfortickcount[ctms] or 0
-				d.windowExpired = false
-				if d.currentlessonstep > #d.lessons[ct].steps then
-					f_passLesson(ct)
-				end
+				f_passStep(ct, cts, ctms)
 			end
 		end
 	elseif ((comboCount() == 0 and step.hitcount[ctms] ~= 0) and d.validfortickcount == 0) or (d.validfortickcount > 0 and comboCount() > d.comboCounter)
 		or (d.windowExpired and d.validfortickcount == 0 and comboCount() == 0) then
 		-- Combo dropped, overran or window expired: progress made, or an expired window, loses the attempt.
-		local underway = ((cts > 1 or ctms > 1) and d.comboCounter > 0) or (step.stephitscount[ctms] or 0) > 0
+		local underway = (begun and d.comboCounter > 0) or (step.stephitscount[ctms] or 0) > 0
 		if d.windowExpired and not underway then
-			dojo.f_restartAttempt(ct, true)
+			dojo.f_restartAttempt(ct, true, sticky)
 		elseif (cts == 1 and ctms == 1) or d.validfortickcount > 0 or underway then
-			dojo.f_restartAttempt(ct, underway)
+			dojo.f_restartAttempt(ct, underway, sticky)
 		else
 			-- Hit step after non-hit steps: no combo to lose, so wait for the hit.
 			d.comboCounter = 0

@@ -126,7 +126,7 @@ The shipped file also uses shorter, mode-neutral key names. You don't have to re
 
 Every other key (`upcomingstep`, `currentstep`, `completedstep`, `glyphs`, `textbox`, `success`, `allclear`, `selscreenpalfx`, `fadein`, `fadeout`) is unchanged.
 
-The new file also has blocks your old one won't have, for the new features: `instructions`, `hint`, `demo`, `demoprompt`, `repcounter`, and the locked rows in the list. Without them, each feature falls back to built-in defaults when a trial uses it. Copy the blocks from the shipped `dojo.def` to style them for your screenpack.
+The new file also has blocks your old one won't have, for the new features: `instructions`, `hint`, `demo`, `demoprompt`, `repcounter`, `steprepcounter`, and the locked rows in the list. Without them, each feature falls back to built-in defaults when a trial uses it. Copy the blocks from the shipped `dojo.def` to style them for your screenpack.
 
 ## 5. Screenpacks: main menu and pause menu
 
@@ -175,6 +175,7 @@ Trials can now also use everything the tutorials can. These are all optional, an
 - a hint (`hint`, `hintafter`);
 - a demo the CPU performs (`demoscript`), and scripted dummy routines (`dummyscript`);
 - repetitions (`repeat`);
+- steps that stay passed when the combo drops (`stickysteps`), with repetitions per step (`step.N.repeat`);
 - chapters (`chapter`);
 - trials that open one at a time (`Trials = on` under `[Gating]` in `config.ini`).
 

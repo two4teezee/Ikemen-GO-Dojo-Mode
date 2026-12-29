@@ -57,6 +57,7 @@ https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
   - [Trial or Tutorial Filtering](#trial-or-tutorial-filtering)
   - [Step parameters](#step-parameters)
     - [Condensed Steps and the `|` Operator](#condensed-steps-and-the--operator)
+    - [Sticky Steps and Step Repeats](#sticky-steps-and-step-repeats)
     - [Blocking, blocked moves and the Dummy's State](#blocking-blocked-moves-and-the-dummys-state)
   - [Input scripts: demos and dummy routines](#input-scripts-demos-and-dummy-routines)
   - [Recording a demo](#recording-a-demo)
@@ -150,7 +151,8 @@ Set these parameters to better organize your trials or parameters, or to force s
 | `hint` | multilingual text | — | Help shown once the player has failed it `hintafter` times. |
 | `hintafter` | whole number | `0` | How many failures before the hint appears. `0` shows it from the start. |
 | `textbox` | multilingual text | — | A short note shown beside the steps while it's played. The Textboxes option hides it. |
-| `repeat` | whole number | `1` | How many times it must be cleared before it counts. A counter shows the clears made. |
+| `repeat` | whole number | `1` | How many times it must be cleared before it counts. A counter shows the clears made. To repeat a single step, see [`step.N.repeat`](#sticky-steps-and-step-repeats). |
+| `stickysteps` | `true` / `false` | `false` | Passed steps stay passed, so the steps don't have to combo into each other. See [Sticky steps and step repeats](#sticky-steps-and-step-repeats). |
 | `demoscript` | [input script](#input-scripts-demos-and-dummy-routines) | — | What the CPU does when the player picks Watch Demo. |
 | `demoafter` | whole number | `0` | How many failures before the player is pointed at Watch Demo. `0` never prompts; Watch Demo is still in the pause menu if the screenpack lists it. |
 
@@ -197,6 +199,7 @@ A missing number is reported in the debug flow, and the steps after it move up.
 | `stateno` | number(s) | — | **MANDATORY** - The state the player (or helper) must be in when other conditions are met (hit or otherwise, see below) in order to pass this step. For a projectile step, the state the projectile was fired from. |
 | `animno` | number(s) | — | The animation the player (or helper, or projectile) must be in. |
 | `hitcount` | number(s) | `1` | Hits needed. `0` passes on entering the state with no hit at all, for movement, taunts, or moves that don't connect. On a [blocking step](#blocking-blocked-moves-and-the-dummys-state), it's the number of blocks needed. |
+| `repeat` | whole number | `1` | How many times the step must be done before moving on. Needs [`stickysteps = true`](#sticky-steps-and-step-repeats); ignored with a warning otherwise. |
 | `isthrow` | `true` / `false` | `false` | The step is a throw. |
 | `iscounterhit` | `true` / `false` | `false` | The hit must be a counter-hit. |
 | `ishelper` | `true` / `false` | `false` | The hit comes from a helper. |
@@ -227,6 +230,31 @@ Use `|` to accept any of several values in one place, for example any strength o
 ```
 step.1.stateno = 1000|1010|1020
 ```
+
+#### Sticky Steps and Step Repeats
+Normally, the hits of a trial or lesson have to combo: if the combo drops, the player goes back to step 1. 
+Set `stickysteps = true` when the steps are separate things to practice. 
+Each step is then judged on its own, still in order, and a passed step stays passed. 
+With this on, you can also set step repeats using the `step.X.repeat` parameter:
+
+```
+[Lesson, Punches]
+stickysteps = true
+step.1.text = Light Punch
+step.1.stateno = 200
+step.1.repeat = 3
+step.2.text = Strong Punch
+step.2.stateno = 210
+step.3.text = Light Punch, then Strong Punch
+step.3.stateno = 200, 210
+step.3.hitcount = 1, 1
+```
+
+- **Failures.** Letting a combo drop between steps isn't a failure. Failing partway through a step loses only that attempt, not the step's completed repeats, and still counts toward `hintafter` and `demoafter`.
+- **Condensed steps still have to combo**, like step 3 above. In the same way, `isguarded` moves only have to be a true blockstring within one condensed step, and `validfortickcount` only applies between the parts of one.
+- **Each repeat needs the move done again:** the player (or helper) has to enter one of the step's `stateno` states again, so a three-hit move counts once. If a move runs through several states, list only the one that should count. On a `guard` step, each block counts.
+- **Demos** pass a step the first time it's done, so a `demoscript` doesn't need to perform the repeats.
+- The lesson's own `repeat` still works, and plays all of the steps again.
 
 #### Blocking, blocked moves and the Dummy's State
 `guard`, `isguarded` and `p2stateno` steps are judged on what happens, not on the combo counter, so they work where nothing ever hits.
@@ -463,7 +491,7 @@ Key names are mode-neutral. The older spellings are still read in any section, s
 | `counter.*`, `totaltimer.*`, `currenttimer.*`, `reset.*` | The counter, the timers and the position-reset reminder (d+w). |
 | `textbox.*` | `textbox`, with an optional portrait. |
 | `instructions.*` | The instruction pages: overlay, title, wrapped body text that types itself out, page number, prompt, portrait and page sound. Pages can override the portrait and sound. |
-| `hint.*`, `repcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*`, `record.*` | The hint, the repetition counter, the DEMO banner, the prompt pointing at Watch Demo, the controls prompt under a demonstrations-only demo, and the REC label with its frame count while recording (keys it leaves out come from `demo.*`). |
+| `hint.*`, `repcounter.*`, `steprepcounter.*`, `demo.*`, `demoprompt.*`, `demoonlyprompt.*`, `record.*` | The hint, the repetition counters (the lesson's and the current step's), the DEMO banner, the prompt pointing at Watch Demo, the controls prompt under a demonstrations-only demo, and the REC label with its frame count while recording (keys it leaves out come from `demo.*`). |
 | `success.*`, `allclear.*` | The banners for a clear and for clearing everything. |
 | `menu.*` | The list: rows, cursor, filter banner, cleared/uncleared/locked markers, best times, scroll arrows. |
 | `selscreenpalfx.*`, `fadein.*`, `fadeout.*` | Greying out characters with nothing to play, and the reposition fade. |
@@ -628,7 +656,7 @@ step.3.glyphs = _QCF_+^X
 step.3.stateno = 1000
 ```
 
-`gametutorial.def` is a fuller example of game-wide lessons, with pages, repeats, hints, demos, blocking steps and a scripted dummy mixup.
+`gametutorial.def` is a fuller example of game-wide lessons, with pages, repeats, sticky steps, hints, demos, blocking steps and a scripted dummy mixup.
 
 
 ## License

@@ -349,7 +349,8 @@ glyphs.horizontal.align = 0
 ; counter shows the current trial or tutorial number
 ; totaltimer shows the total time for the trial or tutorial. It is erased if the pause menu is used to skip or rewind.
 ; currenttimer shows the time spent on the current trial or tutorial attempt.
-; repcounter shows the number of successful repetitions completed for the current lesson/tutorial, and the total number of repetitions required to clear the step.
+; repcounter shows the number of successful repetitions completed for the current lesson/tutorial, and the total number of repetitions required to clear it.
+; steprepcounter shows the same for the current step, when it sets step.N.repeat (lessons with stickysteps = true).
 ;
 ; Includes string options for Trials and Tutorial modes.
 ; --------------------------------------------------------------------------
@@ -387,6 +388,13 @@ repcounter.text.font = 1,0,-1
 repcounter.text.scale = 2,2
 repcounter.text.font.height = -1
 repcounter.text.text = "Lesson Repeats: %s of %t"
+
+steprepcounter.anchor = right
+steprepcounter.pos = 1270, 650
+steprepcounter.text.font = 1,0,-1
+steprepcounter.text.scale = 2,2
+steprepcounter.text.font.height = -1
+steprepcounter.text.text = "Step Repeats: %s of %t"
 
 ; RESET REMINDER AND SWITCH ------------------------------------------
 ; Enables the user to reset the player and dummy position to center 
@@ -546,8 +554,9 @@ allclear.front.layerno = 0
 ; Instructions. Play is held while they are up. The menu's done key turns
 ; the page (or finishes the typing), its cancel key goes back one.
 ;
+; instructions.anchor: left | center | right - which edge of the screen the pages are anchored to (default: from pos - left third, middle or right third).
 ; instructions.pos is the page elements' origin; everything else is offset from it.
-; instructions.overlay.*: draw an overlay behind any other bg, text or front element
+; instructions.overlay.*: draw an overlay behind any other bg, text or front element. One as wide as localcoord always fills the screen's width.
 ; instructions.bg.*: background displayed behind text but over overlay; standard options for background elements, etc.
 ; instructions.title.*: font, scale, color, height, etc. for the title text
 ; instructions.text.*: font, scale, color, height, etc. for the body text
@@ -562,6 +571,7 @@ allclear.front.layerno = 0
 ; instructions.page.snd: played each time a page is shown, the first one included, from the same place. A page can play its own instead with page.N.snd.
 ; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air; "dummy" from the dummy's (P2's) own sff and air (default: "system").
 ; --------------------------------------------------------------------------
+instructions.anchor = center
 instructions.pos = 0,0
 instructions.snd = -1,0
 
@@ -624,9 +634,11 @@ instructions.front.layerno = 2
 ; HINT ---------------------------------------------------------------------
 ; Displayed when the player has failed a trial or lesson hintafter times, pointing them at the hint text. 
 ;
+; hint.anchor: left | center | right - which edge of the screen the hint is anchored to (default: from pos - left third, middle or right third).
 ; hint.text.*: specify text, offset, font type, scale, and display time
 ; hint.bg.*: optional background displayed behind text; standard options for background elements, etc.
 ; --------------------------------------------------------------------------
+hint.anchor = center
 hint.pos = 640,640
 
 hint.text.offset = 0,0
@@ -644,11 +656,14 @@ hint.bg.layerno = 0
 ; DEMONSTRATION -------------------------------------------------------------
 ; When a recorded demonstration is available and is being played, these UI elements are drawn. 
 ;
+; demo.anchor: left | center | right - which edge of the screen the label is anchored to (default: from pos - left third, middle or right third).
+; demoprompt.anchor, demoonlyprompt.anchor: the same, for the two prompts
 ; demo.text.*: specify text, offset, font type, scale, and display time to indicate that a demo is playing
 ; demo.bg.*: background displayed behind text; standard options for background elements, etc.
 ; demoprompt.*: shows text when demoafter has been specified - lets the player know there is a demo they can watch
 ; demoonlyprompt.*: shows text while a demo plays out during a lesson when demonstrations are only (config.ini GameTutorialDemonstrations / CharacterGuidesDemonstrations = only)
 ; --------------------------------------------------------------------------
+demo.anchor = center
 demo.pos = 640,0
 
 demo.text.offset = 0,150
@@ -662,6 +677,7 @@ demo.bg.spr =
 demo.bg.anim = -1
 demo.bg.layerno = 0
 
+demoprompt.anchor = center
 demoprompt.pos = 640,700
 demoprompt.text.offset = 0,0
 demoprompt.text.font = 1,0,0, 120, 200, 255
@@ -669,6 +685,7 @@ demoprompt.text.scale = 2,2
 demoprompt.text.font.height = -1
 demoprompt.text.text = "Stuck? Pause and pick Watch Demo."
 
+demoonlyprompt.anchor = center
 demoonlyprompt.pos = 640,700
 demoonlyprompt.text.offset = 0,0
 demoonlyprompt.text.font = 1,0,0, 120, 200, 255
@@ -679,7 +696,7 @@ demoonlyprompt.text.last = "Press any button: lesson list"
 
 ; RECORDING ----------------------------------------------------------------
 ; Shown while Record Demo or Record Dummy captures input (config.ini RecordDemo = true).
-; Anything left out here is taken from demo.* above (pos, text offset, font, scale).
+; Anything left out here is taken from demo.* above (pos and its anchor, text offset, font, scale).
 ;
 ; record.anchor: left | center | right - which edge of the screen the label is anchored to (default: from pos - left third, middle or right third).
 ; record.pos: local origin from which the label and its background are drawn.
@@ -689,7 +706,7 @@ demoonlyprompt.text.last = "Press any button: lesson list"
 ; record.text.dummywait: before the dummy's first input has been pressed
 ; record.bg.*: background displayed behind text
 ; --------------------------------------------------------------------------
-record.anchor = center
+record.anchor = right
 record.pos = 1270, 670
 
 record.text.offset = 0,0
