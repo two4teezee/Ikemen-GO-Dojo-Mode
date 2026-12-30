@@ -918,8 +918,10 @@ local function f_uiDefaults(ui)
 	f_defaults(f_node(ui, 'demoonlyprompt'), {pos = {cx, ly - 80}})
 	f_defaults(f_node(ui, 'demoonlyprompt', 'text'), {last = 'Confirm: lesson list    Back: instructions'})
 	f_defaults(f_node(ui, 'repcounter'), {pos = {cx, 40}})
-	f_defaults(f_node(ui, 'steprepcounter'), {pos = {cx, 60}})
-	-- pos alone places the rep counters; their text offset is ignored.
+	-- The step counter sits at pos, or with showoncurrentstep at offset from the current step.
+	local srep = f_defaults(f_node(ui, 'steprepcounter'), {pos = {cx, 60}, offset = {0, 0}})
+	srep.showoncurrentstep = f_bool(srep.showoncurrentstep, false)
+	-- pos (or offset) alone places the rep counters; their text offset is ignored.
 	f_node(ui, 'repcounter', 'text').offset = {0, 0}
 	f_node(ui, 'steprepcounter', 'text').offset = {0, 0}
 	for _, n in ipairs({f_node(ins, 'bg'), f_node(ins, 'front'), f_node(ui, 'hint', 'bg'), f_node(ui, 'demo', 'bg'), f_node(ui, 'record', 'bg')}) do
@@ -2140,13 +2142,6 @@ local function f_drawHUD(ct)
 		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(lesson.repsdone or 0)):gsub('%%t', tostring(lesson.reps))),
 			rep.pos[1], rep.pos[2])
 	end
-	-- The current step's repetitions; a demo passes each step on one.
-	local step = lesson.steps[d.currentlessonstep]
-	if not demoHud and step ~= nil and step.reps > 1 then
-		local rep = ui.steprepcounter
-		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(step.repsdone)):gsub('%%t', tostring(step.reps))),
-			rep.pos[1], rep.pos[2])
-	end
 	local dm, dp = ui.demo, ui.demoprompt
 	if dojo.rec ~= nil then
 		local r, t = ui.record, ui.record.text
@@ -2242,6 +2237,8 @@ local function f_drawSteps(ct, cts)
 		end
 	end
 	local accwidth, addrow = 0, 0
+	-- Where the current step is drawn from; nil while it is scrolled out of the window.
+	local curx, cury
 	for i = startonstep, drawtothisstep, 1 do
 		local tempoffset = {steps.spacing[1] * (i - startonstep), steps.spacing[2] * (i - startonstep)}
 		local sub = (i < cts and 'completed') or (i == cts and 'current') or 'upcoming'
@@ -2252,6 +2249,9 @@ local function f_drawSteps(ct, cts)
 		if layout == "vertical" then
 			-- A fixed-width bg with the step's text and glyphs over it.
 			local stepbg = ui[sub .. 'step'].vertical.bg
+			if i == cts then
+				curx, cury = steps.pos[1] + tempoffset[1], steps.pos[2] + tempoffset[2]
+			end
 			f_drawAnim(stepbg, steps.pos[1] + tempoffset[1], steps.pos[2] + tempoffset[2], stepbg.palfx)
 			f_drawText(ui[sub .. 'step'].vertical.text, lesson.steps[i].text,
 				steps.pos[1] + tempoffset[1], steps.pos[2] + tempoffset[2])
@@ -2282,6 +2282,9 @@ local function f_drawSteps(ct, cts)
 				bgcomponentposX = steps.pos[1]
 			else
 				bgcomponentposX = accwidth + spacing
+			end
+			if i == cts then
+				curx, cury = bgcomponentposX, rowy
 			end
 			-- Tail, body, head: only the body stretches, on x.
 			if menu.itemname ~= 'commandlist' then
@@ -2329,6 +2332,15 @@ local function f_drawSteps(ct, cts)
 			end
 		end
 		accwidth = bgcomponentposX
+	end
+	-- The current step's repetitions, at steprepcounter.pos or by the step itself; a demo passes each step on one.
+	local step, rep = lesson.steps[cts], ui.steprepcounter
+	if dojo.demo == nil and step ~= nil and step.reps > 1 and (curx ~= nil or not rep.showoncurrentstep) then
+		local x, y = rep.pos[1], rep.pos[2]
+		if rep.showoncurrentstep then
+			x, y = curx + rep.offset[1], cury + rep.offset[2]
+		end
+		f_drawText(rep.text, (rep.text.text:gsub('%%s', tostring(step.repsdone)):gsub('%%t', tostring(step.reps))), x, y)
 	end
 end
 

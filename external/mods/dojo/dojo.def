@@ -351,6 +351,7 @@ glyphs.horizontal.align = 0
 ; currenttimer shows the time spent on the current trial or tutorial attempt.
 ; repcounter shows the number of successful repetitions completed for the current lesson/tutorial, and the total number of repetitions required to clear it.
 ; steprepcounter shows the same for the current step, when it sets step.N.repeat (lessons with stickysteps = true).
+; steprepcounter.showoncurrentstep: true | false - true draws the counter with the current step, at steprepcounter.offset from the point the step is drawn from (its row in vertical, its start in horizontal); steprepcounter.pos is then ignored (default: false).
 ;
 ; Includes string options for Trials and Tutorial modes.
 ; --------------------------------------------------------------------------
@@ -389,8 +390,10 @@ repcounter.text.scale = 2,2
 repcounter.text.font.height = -1
 repcounter.text.text = "Lesson Repeats: %s of %t"
 
+steprepcounter.showoncurrentstep = false
 steprepcounter.anchor = right
 steprepcounter.pos = 1270, 650
+; steprepcounter.offset = -20, 0 ; uncomment when steprepcounter.showoncurrentstep = true
 steprepcounter.text.font = 1,0,-1
 steprepcounter.text.scale = 2,2
 steprepcounter.text.font.height = -1

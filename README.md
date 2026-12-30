@@ -254,6 +254,7 @@ step.3.hitcount = 1, 1
 - **Condensed steps still have to combo**, like step 3 above. In the same way, `isguarded` moves only have to be a true blockstring within one condensed step, and `validfortickcount` only applies between the parts of one.
 - **Each repeat needs the move done again:** the player (or helper) has to enter one of the step's `stateno` states again, so a three-hit move counts once. If a move runs through several states, list only the one that should count. On a `guard` step, each block counts.
 - **Demos** pass a step the first time it's done, so a `demoscript` doesn't need to perform the repeats.
+- **The step counter** shows at `steprepcounter.pos` in `dojo.def`. Set `steprepcounter.showoncurrentstep = true` to draw it with the current step instead, placed by `steprepcounter.offset` from where the step is drawn.
 - The lesson's own `repeat` still works, and plays all of the steps again.
 
 #### Blocking, blocked moves and the Dummy's State
