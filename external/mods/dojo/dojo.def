@@ -642,7 +642,7 @@ instructions.front.layerno = 2
 ; hint.bg.*: optional background displayed behind text; standard options for background elements, etc.
 ; --------------------------------------------------------------------------
 hint.anchor = center
-hint.pos = 640,640
+hint.pos = 640,690
 
 hint.text.offset = 0,0
 hint.text.font = 1,0,0, 255, 230, 140
