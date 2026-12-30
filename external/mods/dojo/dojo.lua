@@ -409,8 +409,31 @@ local function f_clampLayerno(n)
 	return math.max(-1, math.min(2, math.floor(n)))
 end
 
+-- Break str at spaces so no line is wider than width canvas units. The engine only wraps its own
+-- screens' text, never text set from Lua. Each break replaces one space, so the length is unchanged.
+local function f_wrapText(ti, str, width, xscale)
+	local out = {}
+	-- Kept in a local: the engine's Lua crashes when gsub and gmatch are chained in the for line.
+	local src = str:gsub('\\n', '\n') .. '\n'
+	for para in src:gmatch('([^\n]*)\n') do
+		local line = ''
+		for spaces, word in para:gmatch('([ \t]*)([^ \t]*)') do
+			local longer = line .. spaces .. word
+			if word ~= '' and spaces ~= '' and line:find('[^ \t]') and textImgGetTextWidth(ti, longer) * xscale > width then
+				out[#out + 1] = line .. spaces:sub(2)
+				line = word
+			else
+				line = longer
+			end
+		end
+		out[#out + 1] = line
+	end
+	return table.concat(out, '\n')
+end
+
 -- Draw a text node at its pos, or at x, y plus offset ('exact': no offset; 'wrap': wrap in its window).
-local function f_drawText(node, str, x, y, mode)
+-- shown draws only that many characters, wrapped as the whole text is so words don't jump lines.
+local function f_drawText(node, str, x, y, mode, shown)
 	if str == nil or str == '' then
 		return
 	end
@@ -445,18 +468,26 @@ local function f_drawText(node, str, x, y, mode)
 	if type(w) == 'table' and w[1] ~= w[3] then
 		-- Both corners from x, y; the engine takes x1, y1, x2, y2.
 		textImgSetWindow(t.ti, x + w[1], y + w[2], x + w[3], y + w[4])
-		if not t.wrap then
-			textImgSetTextWrap(t.ti, true)
-			t.wrap, t.text = true, nil
+		-- The room from the text's position to the window's edges, by alignment.
+		local left, right = px - (x + w[1]), x + w[3] - px
+		local width = (t.align == 0 and math.min(left, right) * 2) or (t.align < 0 and left) or right
+		if width > 0 then
+			if t.source ~= str or t.width ~= width then
+				t.source, t.width = str, width
+				t.wrapped = f_wrapText(t.ti, str, width, math.abs(scale[1] or 1))
+			end
+			str = t.wrapped
 		end
+	end
+	if shown ~= nil then
+		str = str:sub(1, shown)
 	end
 	-- MUGEN nudge: align -1 text sits one unit further right.
 	textImgSetPos(t.ti, px + (t.align == -1 and 1 or 0), py)
 	textImgSetScale(t.ti, scale[1] or 1, scale[2] or 1)
-	-- The engine wraps text when it is set, so a new canvas width sets it again.
-	if str ~= t.text or t.lcx ~= dojo.vislcx then
+	if str ~= t.text then
 		textImgSetText(t.ti, str)
-		t.text, t.lcx = str, dojo.vislcx
+		t.text = str
 	end
 	textImgDraw(t.ti)
 end
@@ -3818,7 +3849,7 @@ function dojo.f_pagesLoop()
 		shown = math.min(#body, math.floor(p.ticks / speed) + 1)
 	end
 	p.ticks = p.ticks + 1
-	f_drawText(ins.text, body:sub(1, shown), x, y, 'wrap')
+	f_drawText(ins.text, body, x, y, 'wrap', shown)
 	if #lesson.pages > 1 then
 		f_drawText(ins.page, (ins.page.text:gsub('%%s', tostring(p.page)):gsub('%%t', tostring(#lesson.pages))), x, y)
 	end
