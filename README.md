@@ -6,7 +6,7 @@
 
 **The Ikemen GO Dojo** delivers a complete experience for Trials, Game Tutorials and Character Guides.
 
-[Wiki](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/wiki) · [Releases](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/releases) · [Sample Definition Files](https://github.com/two4teezee/Ikemen-GO-Sample-Trials-Definition-Files)
+[Wiki](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/wiki) · [Releases](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/releases) · [Sample Definition Files](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode-Sample-Definition-Files)
 </div>
 
 ## Overview
@@ -92,7 +92,7 @@ Lessons work exactly the same way, but they start with `[Lesson, <name>]` instea
 - For your **Game Tutorial**, use the `gametutorial.def` that ships with the module as a starting point.
 
 See [Writing Trials and Lessons](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/wiki/Writing-Trials-And-Lessons) for all of the available parameters and [full examples](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/wiki/Writing-Trials-And-Lessons#full-examples).
-You can also find sample files for some of my favourite characters in [this repo](https://github.com/two4teezee/Ikemen-GO-Sample-Trials-Definition-Files).
+You can also find sample files for some of my favourite characters in [this repo](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode-Sample-Definition-Files).
 
 ## Making It Your Own
 There are three files in `external/mods/dojo/` you'll likely want to edit:
