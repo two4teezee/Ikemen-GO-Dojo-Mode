@@ -20,7 +20,7 @@ Sample dojo files for some of my favourite characters are in [this repo](https:/
 
 ## Preview
 
-https://github.com/user-attachments/assets/c0d08e4e-ea2b-4c0e-bd4c-ca88552f112c
+https://github.com/user-attachments/assets/66ddcaad-c69e-4ae2-86d8-92859f447b56
 
 ## Features
 - The Dojo enables four modes, all operating off a common core: **Trials**, **Game Tutorial**, **Character Guides** and **Combined Tutorial**, allowing you to create **trials** and **lessons** for your game and characters.
