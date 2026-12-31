@@ -179,7 +179,7 @@ Trials can now also use everything the tutorials can. These are all optional, an
 - chapters (`chapter`);
 - trials that open one at a time (`Trials = on` under `[Gating]` in `config.ini`).
 
-With `RecordDemo = true` in `config.ini`, Record Demo in the pause menu captures your inputs and prints a ready-to-paste `demoscript = ...` line. See the README's [Writing trials and lessons](README.md#writing-trials-and-lessons) for the full reference.
+With `RecordDemo = true` in `config.ini`, Record Demo in the pause menu captures your inputs and prints a ready-to-paste `demoscript = ...` line. See the wiki's [Demos and Dummy Scripts](https://github.com/two4teezee/Ikemen-GO-Dojo-Mode/wiki/Demos-And-Dummy-Scripts) for the full reference.
 
 ## What stays the same
 - **Progress.** `save/trials.json` keeps its layout and location. Clears and best times carry over, and the pause menu's progress options still clear only Trials progress. The tutorial modes keep theirs separately, in `save/tutorial.json`.

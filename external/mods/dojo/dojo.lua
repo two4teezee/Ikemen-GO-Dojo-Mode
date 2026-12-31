@@ -11,7 +11,7 @@
 --
 -- It features full screenpack integration via config.ini, +system.def, and
 -- dojo.def. Documentation on writing trials and lessons, and on configuring 
--- each mode, is in README.md. I also strongly recommend reading the Wiki
+-- each mode, is in the Wiki; README.md covers getting started. See the Wiki
 -- pages on the Ikemen GO Dojo Module GitHub repository, which are kept up to
 -- date with the latest features. The Dojo is a massive module with many 
 -- features, and they are all covered in the Wiki.
