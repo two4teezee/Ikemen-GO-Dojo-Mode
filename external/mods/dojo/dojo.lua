@@ -517,6 +517,8 @@ local function f_anim(node, sffData, anims)
 		else
 			node.AnimData = animNew(sffData or dojoSff, '-1,0, 0,0, -1')
 		end
+		-- The engine finds the sprite on the first update; without it animGetSpriteInfo returns nothing.
+		animUpdate(node.AnimData)
 	end
 	return node.AnimData
 end
@@ -2227,7 +2229,7 @@ local function f_drawSteps(ct, cts)
 	if ui.textbox.visible == true and lesson.textbox ~= '' then
 		window = steps.window.withtextbox
 	end
-	local windowXrange, windowYrange = window[3] - window[1], window[4] - window[2]
+	local windowYrange = window[4] - window[2]
 	local startonstep, drawtothisstep = 1, #lesson.steps
 	-- Vertical decides scrolling up front; horizontal while measuring glyphs.
 	if #lesson.steps * steps.spacing[2] > windowYrange and layout == "vertical" then
@@ -2269,9 +2271,10 @@ local function f_drawSteps(ct, cts)
 			local totalglyphlength = glyphline.lengthOffset[#glyphline.lengthOffset]
 			local padding = steps.padding
 			local spacing = steps.spacing[1]
-			local tempwidth = spacing + bgtailwidth + padding + totalglyphlength + padding + bgheadwidth + accwidth
+			-- accwidth is the x the row has reached, so this is the step's right edge, not a width.
+			local rightedge = accwidth + spacing + bgtailwidth + padding + totalglyphlength + padding + bgheadwidth
 			-- Only wrap when the row already has something on it.
-			if accwidth > 0 and tempwidth - spacing > windowXrange then
+			if accwidth > 0 and rightedge > window[3] then
 				accwidth = 0
 				addrow = addrow + 1
 			end
