@@ -1,0 +1,993 @@
+; -- IKEMEN GO DOJO MODULE -------------------------------------------------
+; --------------------------------------------------------------------------
+; dojo.def - graphic elements / UI configuration for Trials and Tutorial
+; modes supported by the Dojo Module. The settings provided in this file are
+; defaults that show an integration with the `ikemen1` screenpack at a 
+; 1280x720 resolution.
+; 
+; [Dojo] holds every element and setting, shared between Trials and Tutorial
+; modes. Some parameters have a .trials or .tutorial appendix if they are 
+; specific to that mode.
+;
+; Key names are mode-neutral (title, steps, counter, menu, ...). If you are
+; migrating from the legacy Trials Mode, older spellings are still read, 
+; in any section: Trials Mode's (trialtitle, trialsteps, trialcounter, 
+; trialsmenu, ...). However, you should convert them to the new names. Use
+; MIGRATION.md for a list of the old names and their new equivalents.
+; --
+; -- Module developed by two4teezee
+; -------------------------------------------------------------------------
+
+[Dojo]
+; GENERAL OPTIONS ----------------------------------------------------------
+; localcoord: localcoord for the modes' UI. Defaults to 320,240 if not specified.
+; listdisplay: select | start | off (default: start)
+; -- "select" shows the menu after stage select but before the fight loading
+; -- "start" shows it once the match is loaded but before player gets control
+; -- "off" never asks and starts on the first trial.
+; --------------------------------------------------------------------------
+localcoord = 1280,720
+listdisplay = select
+
+; SELSCREENPALFX -----------------------------------------------------------
+; Sets specified palfx color to character portraits on the select screen for 
+; characters without trials or tutorial files, depending on the selected mode.
+; --------------------------------------------------------------------------
+selscreenpalfx.color = 0
+selscreenpalfx.invertall = ; 0
+selscreenpalfx.sinadd = ; 0, 0, 0, 0
+selscreenpalfx.mul = 100, 100, 100
+selscreenpalfx.add = ; 0, 0, 0
+
+; RESETONSUCCESS FADES -----------------------------------------------------
+; Used when Reset on Success is enabled (config.ini [Options] Trials.ResetOnSuccess / Tutorial.ResetOnSuccess = true).
+; --------------------------------------------------------------------------
+fadein.time = 40
+fadein.col = {0, 0, 0}
+fadein.anim = -1
+fadeout.time = 40
+fadeout.col = {0, 0, 0}
+fadeout.anim = -1
+
+; TITLE OPTIONS -------------------------------------------------------
+; Sets the position, font, scale, and background for the title of the current trial or tutorial.
+;
+; title.<layout>.anchor - left | center | right - which edge of the screen the title is anchored to. Enables consistent position regardless of aspect ratio.
+; title.<layout>.text.* - text options for the title, including font, scale, and color.
+; title.<layout>.bg.* - background options for the title, including sprite, animation, scale, and layer.
+; title.<layout>.front.* - foreground options for the title, including sprite, animation, scale, and layer.
+; TITLE VERTICAL ------------------------------------------------------
+title.vertical.anchor = left
+title.vertical.pos = 140,190
+
+title.vertical.text.offset = 0,-25
+title.vertical.text.font = 1,0,1, 255, 200, 100
+title.vertical.text.scale = 2,2
+title.vertical.text.font.height = -1
+title.vertical.text.text.trials = "Trial: %s"
+title.vertical.text.text.tutorial = "Lesson: %s"
+
+title.vertical.bg.offset = 0, 0
+title.vertical.bg.spr = 
+title.vertical.bg.anim = -1
+title.vertical.bg.scale = 1.0, 1.0
+title.vertical.bg.facing = 1
+title.vertical.bg.displaytime = -1
+title.vertical.bg.layerno = 0
+
+title.vertical.front.offset = 0, 0
+title.vertical.front.spr = 
+title.vertical.front.anim = -1
+title.vertical.front.scale = 1.0, 1.0
+title.vertical.front.facing = 1
+title.vertical.front.displaytime = -1
+title.vertical.front.layerno = 0
+; TITLE HORIZONTAL ----------------------------------------------------
+title.horizontal.anchor = left
+title.horizontal.pos = 140,190
+
+title.horizontal.text.offset = 0,-25
+title.horizontal.text.font = 1,0,1, 255, 200, 100
+title.horizontal.text.scale = 2,2
+title.horizontal.text.font.height = -1
+title.horizontal.text.text.trials = "Trial: %s"
+title.horizontal.text.text.tutorial = "Lesson: %s"
+
+title.horizontal.bg.offset = 0, 0
+title.horizontal.bg.spr = 
+title.horizontal.bg.anim = -1
+title.horizontal.bg.scale = 1.0, 1.0
+title.horizontal.bg.facing = 1
+title.horizontal.bg.displaytime = -1
+title.horizontal.bg.layerno = 0
+
+title.horizontal.front.offset = 0, 0
+title.horizontal.front.spr = 
+title.horizontal.front.anim = -1
+title.horizontal.front.scale = 1.0, 1.0
+title.horizontal.front.facing = 1
+title.horizontal.front.displaytime = -1
+title.horizontal.front.layerno = 0
+
+; STEPS OPTIONS -------------------------------------------------------
+; STEPS options can be specified for both vertical and horizontal layouts simultaneously, for Trials and Tutorial Modes.
+;
+; steps.<layout>.anchor: left | center | right - which edge of the screen the steps are anchored to. 
+; steps.<layout>.pos: local origin from which steps are drawn. Other elements have their own origin specifications.
+; steps.<layout>.spacing: spacing between steps. For horizontal layout, the second argument determines the spacing between rows.
+; steps.<layout>.window.*: X1,Y1,X2,Y2: display window for steps--will create automated scrolling or line returns, depending on the layout of choice. Two different values, withtextbox or withouttextbox, are provided to allow for a textbox to be displayed on the screen at the same time as the steps. 
+; steps.horizontal.padding: horizontal layouts only - padding between glyphs and edges of the background element along the x (horizontal) axis.
+; steps.<layout>.bg.* : optional background displayed behind all other step text, background elements, etc.
+; STEPS VERTICAL ------------------------------------------------------
+steps.vertical.anchor = left
+steps.vertical.pos = 140,190
+steps.vertical.spacing = 0,25
+steps.vertical.window.withouttextbox = 100,175, 1180,550
+steps.vertical.window.withtextbox = 100,175, 1180,550
+
+steps.vertical.bg.offset = 0, 0
+steps.vertical.bg.spr = 
+steps.vertical.bg.anim = -1
+steps.vertical.bg.scale = 1.0, 1.0
+steps.vertical.bg.facing = 1
+steps.vertical.bg.displaytime = -1
+steps.vertical.bg.layerno = 0
+; STEPS HORIZONTAL ----------------------------------------------------
+steps.horizontal.anchor = left
+steps.horizontal.pos = 140,180
+steps.horizontal.spacing = 0,40
+steps.horizontal.window.withouttextbox = 100,175, 1180,550
+steps.horizontal.window.withtextbox = 100,175, 780,550
+steps.horizontal.padding = 10
+
+steps.horizontal.bg.offset = 0, 0
+steps.horizontal.bg.spr = 
+steps.horizontal.bg.anim = -1
+steps.horizontal.bg.scale = 1.0, 1.0
+steps.horizontal.bg.facing = 1
+steps.horizontal.bg.displaytime = -1
+steps.horizontal.bg.layerno = 0
+
+; UPCOMINGSTEP -------------------------------------------------------------
+; UPCOMINGSTEP options can be specified for both vertical and horizontal layouts simultaneously.
+; UPCOMINGSTEP VERTICAL ----------------------------------------------------
+upcomingstep.vertical.text.offset = 0,0
+upcomingstep.vertical.text.font = 1,0,1, 200, 200, 200
+upcomingstep.vertical.text.scale = 2,2
+upcomingstep.vertical.bg.offset = -20, -9
+upcomingstep.vertical.bg.anim = -1
+upcomingstep.vertical.bg.spr = 6551,0
+upcomingstep.vertical.bg.scale = 1,1
+upcomingstep.vertical.bg.facing = 1
+upcomingstep.vertical.bg.displaytime = -1
+upcomingstep.vertical.bg.layerno = 0
+upcomingstep.vertical.bg.palfx.color = 100
+; upcomingstep.vertical.bg.palfx.invertall = 0
+; upcomingstep.vertical.bg.palfx.sinadd = 0, 0, 0, 0
+upcomingstep.vertical.bg.palfx.mul = 150, 150, 150
+; upcomingstep.vertical.bg.palfx.add = 0, 0, 0
+; upcomingstep.vertical.glyphs.palfx.color = 256
+; upcomingstep.vertical.glyphs.palfx.invertall = 0
+; upcomingstep.vertical.glyphs.palfx.sinadd = 0, 0, 0, 0
+; upcomingstep.vertical.glyphs.palfx.mul = 0, 0, 0
+; upcomingstep.vertical.glyphs.palfx.add = 0, 0, 0
+
+; UPCOMINGSTEP HORIZONTAL --------------------------------------------------
+upcomingstep.horizontal.bg.offset = 0, 0
+upcomingstep.horizontal.bg.anim = -1
+upcomingstep.horizontal.bg.spr = 6552,0
+upcomingstep.horizontal.bg.scale = 2.0, 2.0
+upcomingstep.horizontal.bg.facing = 1
+upcomingstep.horizontal.bg.displaytime = -1
+upcomingstep.horizontal.bg.layerno = 0
+upcomingstep.horizontal.bg.tail.offset = 0,0
+upcomingstep.horizontal.bg.tail.anim = -1
+upcomingstep.horizontal.bg.tail.spr = 6552,2
+upcomingstep.horizontal.bg.tail.scale = 2.0, 2.0
+upcomingstep.horizontal.bg.tail.facing = 1
+upcomingstep.horizontal.bg.tail.displaytime = -1
+upcomingstep.horizontal.bg.tail.layerno = 0
+upcomingstep.horizontal.bg.head.offset = 0, 0
+upcomingstep.horizontal.bg.head.anim = -1
+upcomingstep.horizontal.bg.head.spr = 6552,1
+upcomingstep.horizontal.bg.head.scale = 2.0, 2.0
+upcomingstep.horizontal.bg.head.facing = 1
+upcomingstep.horizontal.bg.head.displaytime = -1
+upcomingstep.horizontal.bg.head.layerno = 0
+upcomingstep.horizontal.bg.palfx.color = 100
+; upcomingstep.horizontal.bg.palfx.invertall = 0
+; upcomingstep.horizontal.bg.palfx.sinadd = 0, 0, 0, 0
+upcomingstep.horizontal.bg.palfx.mul = 150, 150, 150
+; upcomingstep.horizontal.bg.palfx.add = 0, 0, 0
+; upcomingstep.horizontal.glyphs.palfx.color = 256
+; upcomingstep.horizontal.glyphs.palfx.invertall = 0
+; upcomingstep.horizontal.glyphs.palfx.sinadd = 0, 0, 0, 0
+; upcomingstep.horizontal.glyphs.palfx.mul = 0, 0, 0
+; upcomingstep.horizontal.glyphs.palfx.add = 0, 0, 0
+
+; CURRENTSTEP --------------------------------------------------------------
+; CURRENTSTEP options can be specified for both vertical and horizontal layouts simultaneously.
+; CURRENTSTEP VERTICAL -----------------------------------------------------
+currentstep.vertical.text.offset = 0,0
+currentstep.vertical.text.font = 1,0,1
+currentstep.vertical.text.scale = 2,2
+currentstep.vertical.text.font.height = -1
+currentstep.vertical.bg.offset = -20, -9
+currentstep.vertical.bg.anim = -1
+currentstep.vertical.bg.spr = 6551,0
+currentstep.vertical.bg.scale = 1,1
+currentstep.vertical.bg.facing = 1
+currentstep.vertical.bg.displaytime = -1
+currentstep.vertical.bg.layerno = 0
+; currentstep.vertical.bg.palfx.color = 255
+; currentstep.vertical.bg.palfx.invertall = 0
+; currentstep.vertical.bg.palfx.sinadd = 0, 0, 0, 0
+; currentstep.vertical.bg.palfx.mul = 256, 256, 256
+; currentstep.vertical.bg.palfx.add = 255, 0, 0
+; currentstep.vertical.glyphs.palfx.color = 256
+; currentstep.vertical.glyphs.palfx.invertall = 0
+; currentstep.vertical.glyphs.palfx.sinadd = 0, 0, 0, 0
+; currentstep.vertical.glyphs.palfx.mul = 256, 256, 256
+; currentstep.vertical.glyphs.palfx.add = 0, 0, 0
+
+; CURRENTSTEP HORIZONTAL ---------------------------------------------------
+currentstep.horizontal.bg.offset = 0, 0
+currentstep.horizontal.bg.anim = -1
+currentstep.horizontal.bg.spr = 6552,0
+currentstep.horizontal.bg.scale = 2.0, 2.0
+currentstep.horizontal.bg.facing = 1
+currentstep.horizontal.bg.displaytime = -1
+currentstep.horizontal.bg.layerno = 1
+currentstep.horizontal.bg.tail.offset = 0,0
+currentstep.horizontal.bg.tail.anim = -1
+currentstep.horizontal.bg.tail.spr = 6552,2
+currentstep.horizontal.bg.tail.scale = 2.0, 2.0
+currentstep.horizontal.bg.tail.facing = 1
+currentstep.horizontal.bg.tail.displaytime = -1
+currentstep.horizontal.bg.tail.layerno = 1
+currentstep.horizontal.bg.head.offset = 0, 0
+currentstep.horizontal.bg.head.anim = -1
+currentstep.horizontal.bg.head.spr = 6552,1
+currentstep.horizontal.bg.head.scale = 2.0, 2.0
+currentstep.horizontal.bg.head.facing = 1
+currentstep.horizontal.bg.head.displaytime = -1
+currentstep.horizontal.bg.head.layerno = 1
+; currentstep.horizontal.bg.palfx.color = 200
+; currentstep.horizontal.bg.palfx.invertall = 0
+; currentstep.horizontal.bg.palfx.sinadd = 0, 0, 0, 0
+; currentstep.horizontal.bg.palfx.mul = 255, 255, 50
+; currentstep.horizontal.bg.palfx.add = 0, 0, 0
+; currentstep.horizontal.glyphs.palfx.color = 256
+; currentstep.horizontal.glyphs.palfx.invertall = 0
+; currentstep.horizontal.glyphs.palfx.sinadd = 0, 0, 0, 0
+; currentstep.horizontal.glyphs.palfx.mul = 256, 256, 256
+; currentstep.horizontal.glyphs.palfx.add = 0, 0, 0
+
+; COMPLETEDSTEP -------------------------------------------------------------
+; COMPLETEDSTEP options can be specified for both vertical and horizontal layouts simultaneously.
+; COMPLETEDSTEP VERTICAL ----------------------------------------------------
+completedstep.vertical.text.offset = 0,0
+completedstep.vertical.text.font = 1,0,1, 100, 100, 100
+completedstep.vertical.text.scale = 2,2
+completedstep.vertical.text.font.height = -1
+completedstep.vertical.bg.offset = -20, -9
+completedstep.vertical.bg.anim = -1
+completedstep.vertical.bg.spr = 6551,0
+completedstep.vertical.bg.scale = 1,1
+completedstep.vertical.bg.facing = 1
+completedstep.vertical.bg.displaytime = -1
+completedstep.vertical.bg.layerno = 0
+completedstep.vertical.bg.palfx.color = 0
+; completedstep.vertical.bg.palfx.invertall = 0
+; completedstep.vertical.bg.palfx.sinadd = 0, 0, 0, 0
+completedstep.vertical.bg.palfx.mul = 100, 100, 100
+; completedstep.vertical.bg.palfx.add = 0, 0, 0
+completedstep.vertical.glyphs.palfx.color = 0
+; completedstep.vertical.glyphs.palfx.invertall = 0
+; completedstep.vertical.glyphs.palfx.sinadd = 0, 0, 0, 0
+; completedstep.vertical.glyphs.palfx.mul = 0, 0, 0
+; completedstep.vertical.glyphs.palfx.add = 0, 0, 0
+
+; COMPLETEDSTEP HORIZONTAL  --------------------------------------------------
+completedstep.horizontal.bg.offset = 0, 0
+completedstep.horizontal.bg.anim = -1
+completedstep.horizontal.bg.spr = 6552,0
+completedstep.horizontal.bg.scale = 2.0, 2.0
+completedstep.horizontal.bg.facing = 1
+completedstep.horizontal.bg.displaytime = -1
+completedstep.horizontal.bg.layerno = 0
+completedstep.horizontal.bg.tail.offset = 0,0
+completedstep.horizontal.bg.tail.anim = -1
+completedstep.horizontal.bg.tail.spr = 6552,2
+completedstep.horizontal.bg.tail.scale = 2.0, 2.0
+completedstep.horizontal.bg.tail.facing = 1
+completedstep.horizontal.bg.tail.displaytime = -1
+completedstep.horizontal.bg.tail.layerno = 0
+completedstep.horizontal.bg.head.offset = 0, 0
+completedstep.horizontal.bg.head.anim = -1
+completedstep.horizontal.bg.head.spr = 6552,1
+completedstep.horizontal.bg.head.scale = 2.0, 2.0
+completedstep.horizontal.bg.head.facing = 1
+completedstep.horizontal.bg.head.displaytime = -1
+completedstep.horizontal.bg.head.layerno = 0
+completedstep.horizontal.bg.palfx.color = 0
+; completedstep.horizontal.bg.palfx.invertall = 0
+; completedstep.horizontal.bg.palfx.sinadd = 0, 0, 0, 0
+completedstep.horizontal.bg.palfx.mul = 100, 100, 100
+; completedstep.horizontal.bg.palfx.add = 0, 0, 0
+completedstep.horizontal.glyphs.palfx.color = 0
+; completedstep.horizontal.glyphs.palfx.invertall = 0
+; completedstep.horizontal.glyphs.palfx.sinadd = 0, 0, 0, 0
+; completedstep.horizontal.glyphs.palfx.mul = 0, 0, 0
+; completedstep.horizontal.glyphs.palfx.add = 0, 0, 0
+
+; GLYPHS -------------------------------------------------------------------
+; GLYPHS options can be specified for both vertical and horizontal layouts 
+; simultaneously, for Trials and Tutorial Modes.
+;
+; glyphs.<layout>.offset: x,y offset from the current step's position
+; glyphs.<layout>.scale: x,y scale for glyphs
+; glyphs.<layout>.spacing: x,y spacing from one glyph element to another on the same step
+; glyphs.<layout>.layerno: which trials layer the glyphs sit on. They are the engine's own motif glyph anims, shared with the movelist, so the layer is set explicitly every frame rather than inherited from whatever last used them. Keep it below menu.layerno or glyphs will draw over the Trial select menu.
+; glyphs.vertical.align: alignment for glyphs (vertical layout only)
+; glyphs.vertical.scalewithtext: true or false; scales glyphs according to font height - ignores scale parameter when set to true.
+; GLYPHS VERTICAL ----------------------------------------------------------
+glyphs.vertical.offset = 244,3
+glyphs.vertical.scale = 0.3125,0.3125
+glyphs.vertical.spacing = 0,0
+glyphs.vertical.layerno = 1
+glyphs.vertical.align = -1
+glyphs.vertical.scalewithtext = false
+; GLYPHS HORIZONTAL --------------------------------------------------------
+glyphs.horizontal.offset = 0,25
+glyphs.horizontal.scale = 0.3,0.3
+glyphs.horizontal.spacing = 0,0
+glyphs.horizontal.layerno = 1
+glyphs.horizontal.align = 0
+
+; COUNTERS AND TIMERS ------------------------------------------------------
+; counter shows the current trial or tutorial number
+; totaltimer shows the total time for the trial or tutorial. It is erased if the pause menu is used to skip or rewind.
+; currenttimer shows the time spent on the current trial or tutorial attempt.
+; repcounter shows the number of successful repetitions completed for the current lesson/tutorial, and the total number of repetitions required to clear it.
+; steprepcounter shows the same for the current step, when it sets step.N.repeat (lessons with stickysteps = true).
+; steprepcounter.showoncurrentstep: true | false - true draws the counter with the current step, at steprepcounter.offset from the point the step is drawn from (its row in vertical, its start in horizontal); steprepcounter.pos is then ignored (default: false).
+;
+; Includes string options for Trials and Tutorial modes.
+; --------------------------------------------------------------------------
+counter.anchor = left
+counter.pos = 10,690
+counter.font = 1,0,1
+counter.scale = 2,2
+counter.font.height = -1
+counter.text.trials = "Trial %s of %t"
+counter.text.tutorial = "Lesson %s of %t"
+counter.allclear.text.trials = "All Trials Clear"
+counter.allclear.text.tutorial = "All Lessons Clear"
+counter.nodata.text.trials = "No Trials Data Found"
+counter.nodata.text.tutorial = "No lessons for this character"
+
+totaltimer.anchor = right
+totaltimer.pos	= 1270,690
+totaltimer.font = 1,0,-1
+totaltimer.scale = 2,2
+totaltimer.font.height = -1
+totaltimer.text.trials = "Trial Timer: %s"
+totaltimer.text.tutorial = "Total Time: %s"
+
+currenttimer.anchor = right
+currenttimer.pos = 1270,710
+currenttimer.font = 1,0,-1
+currenttimer.scale = 2,2
+currenttimer.font.height = -1
+currenttimer.text.trials = "Current Trial: %s"
+currenttimer.text.tutorial = "Lesson Time: %s"
+
+repcounter.anchor = right
+repcounter.pos = 1270, 670
+repcounter.text.font = 1,0,-1
+repcounter.text.scale = 2,2
+repcounter.text.font.height = -1
+repcounter.text.text = "Lesson Repeats: %s of %t"
+
+steprepcounter.showoncurrentstep = false
+steprepcounter.anchor = right
+steprepcounter.pos = 1270, 650
+; steprepcounter.offset = -20, 0 ; uncomment when steprepcounter.showoncurrentstep = true
+steprepcounter.text.font = 1,0,-1
+steprepcounter.text.scale = 2,2
+steprepcounter.text.font.height = -1
+steprepcounter.text.text = "Step Repeats: %s of %t"
+
+; RESET REMINDER AND SWITCH ------------------------------------------
+; Enables the user to reset the player and dummy position to center 
+; stage (or specified trials position) when the desired keys are 
+; pressed simultaneously. A reminder text is displayed on the screen 
+; to inform the user of this functionality.
+;
+; reset.enabled allows the user to reset the player and dummy position to center stage (or specified trials position) when the desired keys are pressed simultaneously
+; reset.buttonpress: specify key combination for the user to reset the trial position
+; reset.text displays a string that reminds the player they can reset the trial position with the specified key input
+; --------------------------------------------------------------------------
+reset.enabled = true
+reset.buttonpress = d&w
+reset.text.anchor = left
+reset.text.pos = 10,710
+reset.text.font = 1,0,1
+reset.text.scale = 2,2
+reset.text.font.height = -1
+reset.text.text = "Hit d + w to reset position"
+
+; TEXT BOX ----------------------------------------------------------
+; A textbox can accompany each trial or tutorial if it is specified 
+; within the trials or tutorial definition file. Note that this is 
+; not the instructions, which are defined later.
+;
+; textbox.anchor: left | center | right - which edge of the screen the textbox is anchored to (default: left).
+; textbox.pos: local origin from which other textbox elements are drawn. 
+; textbox.text.*: specify text window, offset, font type, and drawspeed
+; textbox.text.drawspeed: frames per character as the text types out when a lesson comes up; 0 shows it at once.
+; textbox.title.*: specify text, offset, font type, scale
+; textbox.overlay.*: draw an overlay behind any other bg, text or front element
+; textbox.bg.*: optional background displayed behind text but over overlay; standard options for background elements, etc.
+; textbox.front.*: optional background displayed in front of text; standard options for background elements, etc.
+; textbox.portrait.*: allows a portrait to be drawn with or in the textbox. One portrait for every step: spr (group, number), offset, window, facing and scale.
+; textbox.portrait.source: "system" | "char" | "dummy" - whether the portrait is drawn from the module's own sprites, P1's own sff, or the dummy's (P2's) own sff (default: "char")
+; --------------------------------------------------------------------------
+textbox.visible = true
+textbox.anchor = right
+textbox.pos = 740,120
+
+textbox.text.window = 50,0, 300,50
+textbox.text.offset = 10,10
+textbox.text.font = 1,0,1
+textbox.text.drawspeed = 2
+textbox.text.font.height = -1
+textbox.text.scale = 2,2
+
+textbox.title.offset = 0,0
+textbox.title.font = 6,0,1
+textbox.title.text = ;%s is  trial number, %n is trial name
+textbox.title.font.height = -1
+textbox.title.scale = 1,1
+
+textbox.overlay.visible = true
+textbox.overlay.window = 0,0, 350,50
+textbox.overlay.col = 0, 0, 0
+textbox.overlay.alpha = 0, 128
+
+textbox.bg.anim = -1
+textbox.bg.spr = 
+textbox.bg.offset = 0, 0
+textbox.bg.facing = 1
+textbox.bg.scale = 1.0, 1.0
+textbox.bg.displaytime = -1
+textbox.bg.layerno = 0
+
+textbox.front.anim = -1
+textbox.front.spr = 
+textbox.front.offset = 0, 0
+textbox.front.facing = 1
+textbox.front.scale = 1.0, 1.0
+textbox.front.displaytime = -1
+textbox.front.layerno = 0
+
+textbox.portrait.source = "char"
+textbox.portrait.spr = 9000, 0
+textbox.portrait.offset = 5,5
+textbox.portrait.window = 0,0, 40, 40
+textbox.portrait.facing = 1
+textbox.portrait.scale = 1.5, 1.5
+
+; SUCCESS BANNER -----------------------------------------------------------
+; Banner displayed when a trial or tutorial is completed successfully. The 
+; banner is displayed for a set amount of time, and can be accompanied by a 
+; sound effect.
+;
+; success.anchor: left | center | right - which edge of the screen the banner is anchored to (default: center).
+; success.pos: local origin from which other banner elements are drawn.
+; success.snd: sound effect played when the banner is displayed. 
+; success.text.*: specify text, offset, font type, scale, and display time
+; success.bg.*: optional background displayed behind text; standard options for background elements, etc.
+; success.front.*: optional foreground displayed in front of text; standard options for foreground elements, etc.
+; --------------------------------------------------------------------------
+success.anchor = center
+success.pos	= 640,360
+success.snd	= 600,0
+
+success.text.text = "SUCCESS"
+success.text.offset = 0,0
+success.text.font = 4,0,0, 255, 100, 100
+success.text.displaytime = 70
+success.text.scale = 2,2
+success.text.font.height = -1
+
+success.bg.offset = 0, 0
+success.bg.anim = -1
+success.bg.scale = 1.0, 1.0
+success.bg.spr = 
+success.bg.displaytime = -1
+success.bg.layerno = 0
+
+success.front.offset = 0, 0
+success.front.anim = -1
+success.front.scale = 1.0, 1.0
+success.front.spr = 
+success.front.displaytime = -1
+success.front.layerno = 0
+
+; ALL CLEAR BANNER ---------------------------------------------------------
+; Banner displayed when all trials or tutorials are completed successfully. 
+; The banner is displayed for a set amount of time, and can be accompanied 
+; by a sound effect.
+;
+; allclear.anchor: left | center | right - which edge of the screen the banner is anchored to (default: center).
+; allclear.pos: local origin from which other banner elements are drawn.
+; allclear.snd: sound effect played when the banner is displayed.
+; allclear.text.*: specify text, offset, font type, scale, and display time
+; allclear.bg.*: optional background displayed behind text; standard options for background elements, etc.
+; allclear.front.*: optional foreground displayed in front of text; standard options for foreground elements, etc.
+; --------------------------------------------------------------------------
+allclear.anchor = center
+allclear.pos = 640,360
+allclear.snd = 900,0
+
+allclear.text.text = "ALL CLEAR"
+allclear.text.offset = 0,0
+allclear.text.font = 4,0,0, 255, 100, 100
+allclear.text.displaytime	= 70
+allclear.text.scale	= 2,2
+allclear.text.font.height = -1
+
+allclear.bg.offset = 0, 0
+allclear.bg.anim = -1
+allclear.bg.scale = 1.0, 1.0
+allclear.bg.spr = 
+allclear.bg.displaytime = -1
+allclear.bg.layerno = 0
+
+allclear.front.offset = 0, 0
+allclear.front.anim = -1
+allclear.front.scale = 1.0, 1.0
+allclear.front.spr = 
+allclear.front.displaytime = -1
+allclear.front.layerno = 0
+
+; INSTRUCTION PAGES --------------------------------------------------------
+; Shown when the trial is entered or whenrom the pause menu's Show 
+; Instructions. Play is held while they are up. The menu's done key turns
+; the page (or finishes the typing), its cancel key goes back one.
+;
+; instructions.anchor: left | center | right - which edge of the screen the pages are anchored to (default: from pos - left third, middle or right third).
+; instructions.pos is the page elements' origin; everything else is offset from it.
+; instructions.overlay.*: draw an overlay behind any other bg, text or front element. One as wide as localcoord always fills the screen's width.
+; instructions.bg.*: background displayed behind text but over overlay; standard options for background elements, etc.
+; instructions.title.*: font, scale, color, height, etc. for the title text
+; instructions.text.*: font, scale, color, height, etc. for the body text
+; instructions.page.*: font, scale, color, height, etc. for the page number text
+; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air; "dummy" from the dummy's (P2's) own sff and air (default: "system").
+; instructions.prompt.*: font, scale, color, height, etc. for the prompt text
+; instructions.front.*: optional foreground displayed in front of text; standard options for foreground elements, etc.
+; 
+; Parameters worth noting:
+; instructions.text.drawspeed: frames per character as the text types out; 0 shows it at once.
+; instructions.snd: played when the pages open (dojo.snd if shipped, else system.snd).
+; instructions.page.snd: played each time a page is shown, the first one included, from the same place. A page can play its own instead with page.N.snd.
+; instructions.portrait.*: a portrait drawn with the pages, the way textbox.portrait is drawn with the textbox. spr or anim, offset from pos, scale, facing, layerno. A page can show its own with page.N.portrait.spr / .anim / .source, which replace the spr and anim given here. Source: "system" takes spr and anim from the module's own sprites and actions; "char" takes them from P1's own sff and air; "dummy" from the dummy's (P2's) own sff and air (default: "system").
+; --------------------------------------------------------------------------
+instructions.anchor = center
+instructions.pos = 0,0
+instructions.snd = -1,0
+
+instructions.overlay.visible = true
+instructions.overlay.window = 0,0, 1280,720
+instructions.overlay.col = 0, 0, 0
+instructions.overlay.alpha = 0, 80
+instructions.overlay.layerno = 2
+
+instructions.bg.offset = 0,0
+instructions.bg.spr =
+instructions.bg.anim = -1
+instructions.bg.scale = 1.0, 1.0
+instructions.bg.layerno = 2
+
+instructions.title.offset = 640, 250
+instructions.title.font = 4,0,0, 255, 220, 120
+instructions.title.scale = 1,1
+instructions.title.font.height = -1
+instructions.title.text = "%s"
+instructions.title.layerno = 2
+
+instructions.text.window = 440,300, 940,450
+instructions.text.offset = 440,310
+instructions.text.font = 1,0,1
+instructions.text.scale = 2,2
+instructions.text.font.height = -1
+instructions.text.drawspeed = 1
+instructions.text.layerno = 2
+
+instructions.page.offset = 360,470
+instructions.page.font = 1,0,0, 190, 190, 190
+instructions.page.scale = 2,2
+instructions.page.font.height = -1
+instructions.page.text = "%s/%t"
+instructions.page.layerno = 2
+instructions.page.snd = -1,0
+
+instructions.portrait.source = "char" ; valid options are "system", "char" or "dummy"
+instructions.portrait.spr = 9000,1
+instructions.portrait.anim = -1
+instructions.portrait.offset = 300,300
+instructions.portrait.window = 0,0, 0,0
+instructions.portrait.facing = 1
+instructions.portrait.scale = 1,1
+instructions.portrait.layerno = 2
+
+instructions.prompt.offset = 640,470
+instructions.prompt.font = 1,0,0, 255, 255, 255
+instructions.prompt.scale = 2,2
+instructions.prompt.font.height = -1
+instructions.prompt.text = "Press to continue"
+instructions.prompt.layerno = 2
+
+instructions.front.offset = 0,0
+instructions.front.spr =
+instructions.front.anim = -1
+instructions.front.layerno = 2
+
+; HINT ---------------------------------------------------------------------
+; Displayed when the player has failed a trial or lesson hintafter times, pointing them at the hint text. 
+;
+; hint.anchor: left | center | right - which edge of the screen the hint is anchored to (default: from pos - left third, middle or right third).
+; hint.text.*: specify text, offset, font type, scale, and display time
+; hint.bg.*: optional background displayed behind text; standard options for background elements, etc.
+; --------------------------------------------------------------------------
+hint.anchor = center
+hint.pos = 640,690
+
+hint.text.offset = 0,0
+hint.text.font = 1,0,0, 255, 230, 140
+hint.text.scale = 2,2
+hint.text.font.height = -1
+hint.text.text = "Hint: %s"
+hint.text.window = 0,0, 0,0
+
+hint.bg.offset = 0,0
+hint.bg.spr =
+hint.bg.anim = -1
+hint.bg.layerno = 0
+
+; DEMONSTRATION -------------------------------------------------------------
+; When a recorded demonstration is available and is being played, these UI elements are drawn. 
+;
+; demo.anchor: left | center | right - which edge of the screen the label is anchored to (default: from pos - left third, middle or right third).
+; demoprompt.anchor, demoonlyprompt.anchor: the same, for the two prompts
+; demo.text.*: specify text, offset, font type, scale, and display time to indicate that a demo is playing
+; demo.bg.*: background displayed behind text; standard options for background elements, etc.
+; demoprompt.*: shows text when demoafter has been specified - lets the player know there is a demo they can watch
+; demoonlyprompt.*: shows text while a demo plays out during a lesson when demonstrations are only (config.ini GameTutorialDemonstrations / CharacterGuidesDemonstrations = only)
+; --------------------------------------------------------------------------
+demo.anchor = center
+demo.pos = 640,0
+
+demo.text.offset = 0,150
+demo.text.font = 4,0,0, 120, 200, 255
+demo.text.scale = 2,2
+demo.text.font.height = -1
+demo.text.text = "DEMO"
+
+demo.bg.offset = 0,0
+demo.bg.spr =
+demo.bg.anim = -1
+demo.bg.layerno = 0
+
+demoprompt.anchor = center
+demoprompt.pos = 640,700
+demoprompt.text.offset = 0,0
+demoprompt.text.font = 1,0,0, 120, 200, 255
+demoprompt.text.scale = 2,2
+demoprompt.text.font.height = -1
+demoprompt.text.text = "Stuck? Pause and pick Watch Demo."
+
+demoonlyprompt.anchor = center
+demoonlyprompt.pos = 640,700
+demoonlyprompt.text.offset = 0,0
+demoonlyprompt.text.font = 1,0,0, 120, 200, 255
+demoonlyprompt.text.scale = 2,2
+demoonlyprompt.text.font.height = -1
+demoonlyprompt.text.text = "Press any button: next lesson"
+demoonlyprompt.text.last = "Press any button: lesson list"
+
+; RECORDING ----------------------------------------------------------------
+; Shown while Record Demo or Record Dummy captures input (config.ini RecordDemo = true).
+; Anything left out here is taken from demo.* above (pos and its anchor, text offset, font, scale).
+;
+; record.anchor: left | center | right - which edge of the screen the label is anchored to (default: from pos - left third, middle or right third).
+; record.pos: local origin from which the label and its background are drawn.
+; record.text.text: while recording P1; %s is the number of frames recorded so far
+; record.text.dummy: while recording the dummy (P2); %s is the number of frames recorded so far
+; record.text.wait: before P1's first input has been pressed (not shown when the dummy acts: the take then runs from the end of the countdown)
+; record.text.dummywait: before the dummy's first input has been pressed
+; record.bg.*: background displayed behind text
+; recordcountdown.*: the countdown before a take begins, once the pair are in place; anchor, pos and text, where %s is the seconds left
+; --------------------------------------------------------------------------
+record.anchor = right
+record.pos = 1270, 670
+
+record.text.offset = 0,0
+record.text.font = 1,0,-1
+record.text.scale = 2,2
+record.text.font.height = -1
+record.text.text = "Recording Player: %s"
+record.text.dummy = "Recording Dummy: %s"
+record.text.wait = "Recording Player - waiting for input (pause to stop)"
+record.text.dummywait = "Recording Dummy - waiting for input (pause to stop)"
+
+record.bg.offset = 0,0
+record.bg.spr =
+record.bg.anim = -1
+record.bg.layerno = 0
+
+recordcountdown.anchor = center
+recordcountdown.pos = 640,300
+recordcountdown.text.offset = 0,0
+recordcountdown.text.font = 4,0,0
+recordcountdown.text.scale = 1,1
+recordcountdown.text.font.height = -1
+recordcountdown.text.text = "Recording in %s"
+
+; TRIAL SELECT MENU --------------------------------------------------------
+; Graphical elements for trial or tutorial selection. The menu is drawn over
+; the game screen, and the player can scroll through the list of trials or 
+; tutorials. Trials or tutorials are filtered by chapter, and
+; the current filter is displayed in a header above the list. Largely follows
+; the same structure as other menus.
+;
+; menu.anchor: left | center | right - which edge of the screen the menu is anchored to (default: center).
+; menu.pos: local origin from which other menu elements are drawn.
+; menu.layerno: which layer the menu is drawn on.
+; menu.spacing: x,y spacing between rows in the menu
+; menu.visibleitems: how many rows are drawn at once, the rest are scrolled offscreen
+; menu.window: x1,y1,x2,y2 window for the menu.
+; menu.bg.*: background displayed behind the menu; standard options for background elements, etc.
+; menu.front.*: foreground displayed in front of the menu; standard options for foreground elements
+; menu.overlay.*: draw an overlay behind any other bg, text or front element
+; menu.title.*: font, scale, color, height, etc. for the title text
+; menu.headerdisplay: default | sidebyside - whether the filter header is a single banner or all filters laid out side by side
+; menu.header.*: font, scale, color, height, etc. for the filter header
+; menu.item.*: font, scale, color, height, etc. for the rows in the menu, including the active row and the selected row
+; --------------------------------------------------------------------------
+menu.anchor = center
+menu.pos = 320,240
+menu.layerno = 2
+
+menu.spacing = 0,26
+menu.visibleitems = 9
+menu.window = 
+
+menu.bg.offset = 0,-40
+menu.bg.spr = 
+menu.bg.anim = -1
+menu.bg.scale = 1.0, 1.0
+menu.bg.facing = 1
+menu.bg.displaytime = -1
+menu.bg.layerno = 0
+
+menu.front.offset = 0,-40
+menu.front.spr = 
+menu.front.anim = -1
+menu.front.scale = 1.0, 1.0
+menu.front.facing = 1
+menu.front.displaytime = -1
+menu.front.layerno = 0
+
+menu.overlay.visible = true
+menu.overlay.window = 0,0,1280,720
+menu.overlay.col = 0,0,0
+menu.overlay.alpha = 0,64
+menu.overlay.layerno = 0
+
+menu.title.offset = 320,-52
+menu.title.font = 1,0,0, 255, 255, 255
+menu.title.scale = 2,2
+menu.title.font.height = -1
+menu.title.text.trials = "Trial Selection"
+menu.title.text.tutorial = "Lessons"
+
+menu.headerdisplay = default
+menu.header.offset = 0, -26
+menu.header.spacing = 150,0
+menu.header.text.offset = 0,0
+menu.header.text.font = 1,0,1, 255, 220, 120
+menu.header.text.scale = 2,2
+menu.header.text.font.height = -1
+
+menu.header.value.offset = 640,0
+menu.header.value.font = 1,0,-1, 255, 220, 120
+menu.header.value.scale = 2,2
+menu.header.value.font.height = -1
+menu.header.value.text = "%s"
+
+; The filter on show. Declare only what should differ from the elements above.
+menu.header.active.text.font = 1,0,1, 255, 255, 255
+menu.header.active.value.font = 1,0,-1, 255, 255, 255
+menu.header.bg.offset = 0,0
+menu.header.bg.spr = 
+menu.header.bg.anim = -1
+menu.header.bg.scale = 1.0, 1.0
+menu.header.bg.facing = 1
+menu.header.bg.displaytime = -1
+menu.header.bg.layerno = 0
+
+menu.item.text.offset = 0,0
+menu.item.text.font = 1,0,1, 190, 190, 190
+menu.item.text.scale = 2,2
+menu.item.text.font.height = -1
+menu.item.locked.text.font = 1,0,1, 110, 110, 110
+
+; menu.item.active.overlay is a rect drawn under the row the cursor is on, the highlight bar
+; that follows it down the list. It works like menu.overlay, except its window is x1,y1,x2,y2
+; taken from that row's origin rather than from the screen, so it travels with the cursor: y1 is how
+; far above the row's baseline the bar starts, y2 how far below it ends. Give the window no area, or
+; set visible to false, to leave the bar off and highlight the row by text colour alone.
+menu.item.active.overlay.visible = true
+menu.item.active.overlay.window = -12,-15, 652,10
+menu.item.active.overlay.col = 255,255,255
+menu.item.active.overlay.alpha = 48,255
+menu.item.active.overlay.layerno = 2
+; .selected is the trial currently in play, whether or not the cursor is on it.
+menu.item.selected.text.offset = 0,0
+menu.item.selected.text.font = 1,0,1, 120, 255, 160
+menu.item.selected.text.scale = 2,2
+menu.item.selected.text.font.height = -1
+
+menu.item.bg.offset = 0,0
+menu.item.bg.spr = 
+menu.item.bg.anim = -1
+menu.item.bg.scale = 1.0, 1.0
+menu.item.bg.facing = 1
+menu.item.bg.displaytime = -1
+menu.item.bg.layerno = 0
+
+; .active is the row the cursor is on.
+menu.item.active.text.offset = 0,0
+menu.item.active.text.font = 1,0,1, 255, 255, 255
+menu.item.active.text.scale = 2,2
+menu.item.active.text.font.height = -1
+menu.item.active.bg.offset = 0,0
+menu.item.active.bg.spr = 
+menu.item.active.bg.anim = -1
+menu.item.active.bg.scale = 1.0, 1.0
+menu.item.active.bg.facing = 1
+menu.item.active.bg.displaytime = -1
+menu.item.active.bg.layerno = 0
+
+; PER-CATEGORY OVERRIDES ---------------------------------------------------
+; Any of the row and banner elements above can be respecified for one chapter, by
+; putting the category name straight after "item" or "header":
+;
+;   menu.item.<category>.text.*            a trial in that chapter, at rest
+;   menu.item.<category>.active.text.*     ...under the cursor
+;   menu.item.<category>.selected.text.*   ...when it is the trial in play
+;   menu.item.<category>.bg.*              its row background
+;   menu.item.<category>.active.bg.*       ...under the cursor
+;   menu.item.<category>.active.overlay.*  its highlight bar, under the cursor
+;   menu.header.<category>.text.*          the banner, while that filter is showing
+;   menu.header.<category>.value.*         its cleared tally
+;   menu.header.<category>.bg.*            its background
+;
+; Categories for a row are the chapter ids and other ("other" being the trials whose def declares
+; no chapter). A chapter's id is its name in lowercase, with anything other than letters and digits
+; turned into "_" (Advanced Movement -> advanced_movement). The banner adds "all", the unfiltered view.
+;
+; Declare only what differs: anything a category leaves out is inherited from the shared element
+; it overrides, so a colour change is one line. A category with no block at all is drawn exactly
+; as before. Offsets are relative to the row, so a category can sit somewhere else on the line.
+;
+; For example, to make Combos trials red, shift them right, and give the Combos banner its own
+; sprite, without touching anything else:
+;
+;   menu.item.combos.text.font = 1,0,1, 255, 90, 90
+;   menu.item.combos.text.offset = 12,0
+;   menu.item.combos.active.text.font = 1,0,1, 255, 160, 160
+;   menu.header.combos.bg.spr = 6550,0
+; --------------------------------------------------------------------------
+
+menu.cursor.offset = 0,0
+menu.cursor.spr = 
+menu.cursor.anim = -1
+menu.cursor.scale = 1.0, 1.0
+menu.cursor.facing = 1
+menu.cursor.displaytime = -1
+menu.cursor.layerno = 0
+
+; CLEAR MARKER -------------------------------------------------------------
+; Whether a trial has been cleared, shown at menu.status.offset from the 
+; row's origin. 
+; ------------------------------------------------------------------------
+menu.status.offset = 500,0
+menu.status.cleared.offset = 0,0
+menu.status.cleared.spr = 
+menu.status.cleared.anim = -1
+menu.status.cleared.scale = 2,2
+menu.status.cleared.facing = 1
+menu.status.cleared.displaytime = -1
+menu.status.cleared.layerno = 0
+menu.status.cleared.text = "CLEAR"
+menu.status.cleared.font = 1,0,1, 120, 255, 160
+menu.status.cleared.font.height = -1
+menu.status.uncleared.offset = 0,0
+menu.status.uncleared.spr = 
+menu.status.uncleared.anim = -1
+menu.status.uncleared.scale = 2,2
+menu.status.uncleared.facing = 1
+menu.status.uncleared.displaytime = -1
+menu.status.uncleared.layerno = 0
+menu.status.uncleared.text = "----"
+menu.status.uncleared.font = 1,0,1, 130, 130, 130
+menu.status.uncleared.font.height = -1
+
+; Rows a gated file has not opened yet ([Gating] in config.ini).
+menu.status.locked.offset = 0,0
+menu.status.locked.spr = 
+menu.status.locked.anim = -1
+menu.status.locked.scale = 2,2
+menu.status.locked.facing = 1
+menu.status.locked.displaytime = -1
+menu.status.locked.layerno = 0
+menu.status.locked.text = "LOCKED"
+menu.status.locked.font = 1,0,1, 110, 110, 110
+menu.status.locked.font.height = -1
+
+; BEST TIME ----------------------------------------------------------------
+; %s is the best clear time. Set text to "" to leave times off the menu 
+; entirely.
+; ------------------------------------------------------------------------
+menu.besttime.offset = 640,0
+menu.besttime.font = 1,0,-1, 190, 190, 190
+menu.besttime.scale = 2,2
+menu.besttime.font.height = -1
+menu.besttime.text = "%s"
+
+; SCROLL ARROWS ------------------------------------------------------------
+; Shown when the list runs past menu.visibleitems in that direction. Offsets 
+; are relative to menu.pos. 
+; ------------------------------------------------------------------------
+menu.arrow.up.offset = 660, 0
+menu.arrow.up.spr = 
+menu.arrow.up.anim = 65510
+menu.arrow.up.scale = 1,1
+menu.arrow.up.facing = 1
+menu.arrow.up.displaytime = -1
+menu.arrow.up.layerno = 0
+menu.arrow.up.text = 
+menu.arrow.up.font = 
+menu.arrow.up.font.height = 
+menu.arrow.down.offset = 660,210
+menu.arrow.down.spr = 
+menu.arrow.down.anim = 65511
+menu.arrow.down.scale = 1,1
+menu.arrow.down.facing = 1
+menu.arrow.down.displaytime = 
+menu.arrow.down.layerno = 0
+menu.arrow.down.text = 
+menu.arrow.down.font = 
+menu.arrow.down.font.height = 
+
+; ANIMATIONS -------------------------------------------------------------
+; Actions for "anim" parameters in any section. Sprite numbers refer to dojo.sff.
+; ------------------------------------------------------------------------
+
+[Begin Action 65510] ; Up arrow for trials menu
+6551,0, 0,0, 20,,AS0D256, 1,1, 90
+Interpolate Blend
+6551,0, 0,0, 60,,AS128D128, 1,1, 90
+Interpolate Blend
+6551,0, 0,0, 20,,AS0D256, 1,1, 90
+
+[Begin Action 65511] ; Down arrow for trials menu
+6551,0, 16,0, 20,,AS0D256, 1,1, 270
+Interpolate Blend
+6551,0, 16,0, 60,,AS128D128, 1,1, 270
+Interpolate Blend
+6551,0, 16,0, 20,,AS0D256, 1,1, 270

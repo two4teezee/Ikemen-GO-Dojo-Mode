@@ -1,0 +1,192 @@
+; -- IKEMEN GO DOJO MODULE ------------------------------------------------
+; -------------------------------------------------------------------------
+; +system.def - default main menu and pause menu extensions.
+; This file adds the module's modes to the main menu and provides the
+; text for their pause menus.
+; 
+; -- Module developed by two4teezee
+; -------------------------------------------------------------------------
+
+[Title Info]
+; The Dojo: the module's modes, as one submenu at the end of the main menu. To place them elsewhere, copy
+; these lines into your screenpack's system.def where you want them and comment them out here.
+;   trials          - Trials: the select screen, then the character's trials (trials = trials.def)
+;   systemtutorial  - Game Tutorial: a list of the game-wide lessons, each going straight into a match
+;                     (config.ini's TutorialPlayerChar is P1; blank picks P1 on the select screen first)
+;   characterguides - Character Guides: the select screen, with only characters that have their own
+;                     lesson file left ungrayed, and only those lessons offered
+; Each can also be listed on its own, at the top level or in another submenu. A fourth item,
+; `combinedtutorial`, offers the game-wide lessons and the character's own in a single list after the
+; select screen. config.ini's [Modes] hides any of them. The standalone Tutorial Mode's itemnames
+; (tutorialgame, tutorialchars, tutorial) are still accepted.
+;
+; Comment this section out to remove the Dojo from the main menu, or move it elsewhere in your screenpack's system.def.
+menu.itemname.dojo = "Dojo"
+menu.itemname.dojo.trials = "Trials"
+; menu.itemname.dojo.combinedtutorial = "Tutorial"
+menu.itemname.dojo.systemtutorial = "Game Tutorial"
+menu.itemname.dojo.characterguides = "Character Guides"
+menu.itemname.dojo.back = "Back"
+
+[Select Info]
+; The select screen's title for each mode, keyed by its itemname. The tutorial modes fall back to
+; title.tutorial.text when theirs is not set. (The Game Tutorial only shows the select
+; screen when config.ini's TutorialPlayerChar is blank.)
+title.trials.text = "Trials Mode"
+; title.tutorial.text = "Tutorial Mode"
+; title.combinedtutorial.text = "Tutorial"
+title.systemtutorial.text = "Game Tutorial"
+title.characterguides.text = "Character Guides"
+
+;--------------------------------------------------------------------------
+; Pause menus. Both offer the same features; each uses its own mode's itemnames and labels.
+; Rows that would do nothing for the current trial or lesson are left out of the menu.
+; [Trials Pause Menu] also accepts the tutorial* itemnames.
+;
+;   [Trials Pause Menu]      [Tutorial Pause Menu]
+;   back                     back                     Continue
+;   trialsinstructions       tutorialinstructions     Show Instructions - the current entry's pages again
+;   trialsdemo               tutorialdemo             Watch Demo - the CPU performs it (needs a demoscript)
+;   trialsrecord             tutorialrecord           Record Demo - only with RecordDemo = true
+;   trialsrecorddummy        tutorialrecorddummy      Record Dummy - only with RecordDemo = true
+;   trialsrestart            tutorialrestart          Restart - back to the first step and the start positions
+;   trialslist               tutoriallist             the list of entries; picking one starts it
+;   nexttrial / previoustrial  tutorialnext / tutorialprevious - the next / previous one
+;   trialsopts               tutorialopts             an options submenu holding the rows below
+;   trialsspeedrun           tutorialspeedrun         Speedrun Mode
+;   trialadvancement         tutorialadvancement      Advancement
+;   trialresetonsuccess      tutorialresetonsuccess   Reset on Success
+;   trialslayout             tutoriallayout           Layout
+;   trialstextboxes          tutorialtextboxes        Textboxes
+;   trialshints              tutorialhints            Hints
+;   trialsprogress           tutorialprogress         Clear Progress, holding:
+;   trialsclearcharprogress  tutorialclearcharprogress  this character's records
+;   trialsclearprogress      tutorialclearprogress    everything in the mode's save file
+; Filter labels: menu.valuename.trialschapter_* and tutorialchapter_*.
+;--------------------------------------------------------------------------
+
+[Trials Pause Menu]
+
+menu.valuename.trialadvancement_autoadvance = Auto-Advance
+menu.valuename.trialadvancement_repeat = Repeat
+menu.valuename.trialresetonsuccess_enabled = Yes
+menu.valuename.trialresetonsuccess_disabled = No
+menu.valuename.trialslayout_vertical = Vertical
+menu.valuename.trialslayout_horizontal = Horizontal
+menu.valuename.trialstextboxes_show = Show
+menu.valuename.trialstextboxes_hide = Hide
+menu.valuename.trialshints_show = Show
+menu.valuename.trialshints_hide = Hide
+menu.valuename.trialsspeedrun_enabled = On
+menu.valuename.trialsspeedrun_disabled = Off
+menu.valuename.trialsclearprogress_ready =
+menu.valuename.trialsclearprogress_cleared = Cleared
+
+; The list is filtered by chapter when any trial declares one.
+; "All" is every trial; "Other" collects the ones that declare no chapter.
+menu.valuename.trialschapter_all = All
+menu.valuename.trialschapter_other = Other
+
+menu.itemname.back = Continue
+; menu.itemname.trialsinstructions = Show Instructions
+menu.itemname.trialsdemo = Watch Demo
+menu.itemname.trialsrecord = Record Demo
+menu.itemname.trialsrecorddummy = Record Dummy
+; menu.itemname.trialsrestart = Restart Trial
+menu.itemname.trialslist = Trials List
+menu.itemname.trialslist.back = Back
+menu.itemname.trialsopts = Trials Mode Options
+menu.itemname.trialsopts.trialsspeedrun = Speedrun Mode
+; menu.itemname.trialsopts.nexttrial = Next Trial ; Feature is supported.
+; menu.itemname.trialsopts.previoustrial = Previous Trial ; Feature is supported.
+menu.itemname.trialsopts.trialadvancement = Advancement
+menu.itemname.trialsopts.trialresetonsuccess = Reset on Success
+menu.itemname.trialsopts.trialslayout = Layout
+menu.itemname.trialsopts.trialstextboxes = Textboxes
+menu.itemname.trialsopts.trialshints = Hints
+menu.itemname.trialsopts.trialsprogress.spacer = -
+menu.itemname.trialsopts.trialsprogress = Clear Trials Progress
+menu.itemname.trialsopts.trialsprogress.trialsclearcharprogress = Clear This Character's Progress
+menu.itemname.trialsopts.trialsprogress.trialsclearcharprogress.trialsclearcharconfirm = Yes, Erase This Character
+menu.itemname.trialsopts.trialsprogress.trialsclearcharprogress.back = Cancel
+menu.itemname.trialsopts.trialsprogress.trialsclearprogress = Clear All Progress
+menu.itemname.trialsopts.trialsprogress.trialsclearprogress.trialsclearconfirm = Yes, Erase Everything
+menu.itemname.trialsopts.trialsprogress.trialsclearprogress.back = Cancel
+menu.itemname.trialsopts.trialsprogress.spacer = -
+menu.itemname.trialsopts.trialsprogress.back = Back
+menu.itemname.trialsopts.back = Back
+
+menu.itemname.menuinput = Button Config
+menu.itemname.menuinput.keyboard = Key Config
+menu.itemname.menuinput.gamepad = Joystick Config
+menu.itemname.menuinput.spacer = -
+menu.itemname.menuinput.inputdefault = Default
+menu.itemname.menuinput.back = Back
+menu.itemname.commandlist = Command List
+menu.itemname.characterchange = Character Change
+menu.itemname.exit = Exit
+
+[Tutorial Pause Menu]
+
+menu.valuename.tutorialadvancement_autoadvance = Auto-Advance
+menu.valuename.tutorialadvancement_repeat = Repeat
+menu.valuename.tutorialresetonsuccess_enabled = Yes
+menu.valuename.tutorialresetonsuccess_disabled = No
+menu.valuename.tutoriallayout_vertical = Vertical
+menu.valuename.tutoriallayout_horizontal = Horizontal
+menu.valuename.tutorialtextboxes_show = Show
+menu.valuename.tutorialtextboxes_hide = Hide
+menu.valuename.tutorialhints_show = Show
+menu.valuename.tutorialhints_hide = Hide
+menu.valuename.tutorialspeedrun_enabled = On
+menu.valuename.tutorialspeedrun_disabled = Off
+menu.valuename.tutorialclearprogress_ready =
+menu.valuename.tutorialclearprogress_cleared = Cleared
+
+; Lesson list filter labels.
+; The list is filtered by chapter when any lesson declares one.
+; "All" is every lesson; "Other" collects the ones that declare no chapter.
+; A chapter is shown under its own name; translate or rename one with
+; menu.valuename.tutorialchapter_<id> (the id is the name in lowercase, e.g. advanced_movement):
+; menu.valuename.tutorialchapter_movement = Movimiento
+menu.valuename.tutorialchapter_all = All
+menu.valuename.tutorialchapter_other = Other
+
+menu.itemname.back = Continue
+; menu.itemname.tutorialinstructions = Show Instructions
+menu.itemname.tutorialdemo = Watch Demo
+menu.itemname.tutorialrecord = Record Demo
+menu.itemname.tutorialrecorddummy = Record Dummy
+; menu.itemname.tutorialrestart = Restart Lesson
+menu.itemname.tutoriallist = Lesson List
+menu.itemname.tutoriallist.back = Back
+; menu.itemname.tutorialnext = Next Lesson
+; menu.itemname.tutorialprevious = Previous Lesson
+menu.itemname.tutorialopts = Tutorial Options
+; menu.itemname.tutorialopts.tutorialspeedrun = Speedrun Mode
+menu.itemname.tutorialopts.tutorialadvancement = Advancement
+menu.itemname.tutorialopts.tutorialresetonsuccess = Reset on Success
+menu.itemname.tutorialopts.tutoriallayout = Layout
+menu.itemname.tutorialopts.tutorialtextboxes = Textboxes
+menu.itemname.tutorialopts.tutorialhints = Hints
+menu.itemname.tutorialopts.tutorialprogress.spacer = -
+menu.itemname.tutorialopts.tutorialprogress = Clear Tutorial Progress
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearcharprogress = Clear This Character's Lessons
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearcharprogress.tutorialclearcharconfirm = Yes, Erase This Character
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearcharprogress.back = Cancel
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearprogress = Clear All Progress
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearprogress.tutorialclearconfirm = Yes, Erase Everything
+menu.itemname.tutorialopts.tutorialprogress.tutorialclearprogress.back = Cancel
+menu.itemname.tutorialopts.tutorialprogress.spacer = -
+menu.itemname.tutorialopts.tutorialprogress.back = Back
+menu.itemname.tutorialopts.back = Back
+
+menu.itemname.menuinput = Button Config
+menu.itemname.menuinput.keyboard = Key Config
+menu.itemname.menuinput.gamepad = Joystick Config
+menu.itemname.menuinput.spacer = -
+menu.itemname.menuinput.inputdefault = Default
+menu.itemname.menuinput.back = Back
+menu.itemname.commandlist = Command List
+menu.itemname.characterchange = Character Change
+menu.itemname.exit = Exit
