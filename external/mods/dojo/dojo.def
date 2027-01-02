@@ -426,6 +426,7 @@ reset.text.text = "Hit d + w to reset position"
 ; textbox.anchor: left | center | right - which edge of the screen the textbox is anchored to (default: left).
 ; textbox.pos: local origin from which other textbox elements are drawn. 
 ; textbox.text.*: specify text window, offset, font type, and drawspeed
+; textbox.text.drawspeed: frames per character as the text types out when a lesson comes up; 0 shows it at once.
 ; textbox.title.*: specify text, offset, font type, scale
 ; textbox.overlay.*: draw an overlay behind any other bg, text or front element
 ; textbox.bg.*: optional background displayed behind text but over overlay; standard options for background elements, etc.
@@ -705,9 +706,10 @@ demoonlyprompt.text.last = "Press any button: lesson list"
 ; record.pos: local origin from which the label and its background are drawn.
 ; record.text.text: while recording P1; %s is the number of frames recorded so far
 ; record.text.dummy: while recording the dummy (P2); %s is the number of frames recorded so far
-; record.text.wait: before P1's first input has been pressed
+; record.text.wait: before P1's first input has been pressed (not shown when the dummy acts: the take then runs from the end of the countdown)
 ; record.text.dummywait: before the dummy's first input has been pressed
 ; record.bg.*: background displayed behind text
+; recordcountdown.*: the countdown before a take begins, once the pair are in place; anchor, pos and text, where %s is the seconds left
 ; --------------------------------------------------------------------------
 record.anchor = right
 record.pos = 1270, 670
@@ -725,6 +727,14 @@ record.bg.offset = 0,0
 record.bg.spr =
 record.bg.anim = -1
 record.bg.layerno = 0
+
+recordcountdown.anchor = center
+recordcountdown.pos = 640,300
+recordcountdown.text.offset = 0,0
+recordcountdown.text.font = 4,0,0
+recordcountdown.text.scale = 1,1
+recordcountdown.text.font.height = -1
+recordcountdown.text.text = "Recording in %s"
 
 ; TRIAL SELECT MENU --------------------------------------------------------
 ; Graphical elements for trial or tutorial selection. The menu is drawn over

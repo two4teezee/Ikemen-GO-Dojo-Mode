@@ -431,7 +431,8 @@ local function f_wrapText(ti, str, width, xscale)
 	return table.concat(out, '\n')
 end
 
--- Draw a text node at its pos, or at x, y plus offset ('exact': no offset; 'wrap': wrap in its window).
+-- Draw a text node at its pos, or at x, y plus offset ('exact': no offset; 'wrap': wrap in its window;
+-- 'box': offset from its window's corner, wrapped to its width but not clipped to its height).
 -- shown draws only that many characters, wrapped as the whole text is so words don't jump lines.
 local function f_drawText(node, str, x, y, mode, shown)
 	if str == nil or str == '' then
@@ -464,10 +465,15 @@ local function f_drawText(node, str, x, y, mode, shown)
 	end
 	local scale = type(node.scale) == 'table' and node.scale or {1, 1}
 	textImgSetLocalcoord(t.ti, dojo.vislcx, dojo.mtlcy)
-	local w = mode == 'wrap' and node.window or nil
+	local w = (mode == 'wrap' or mode == 'box') and node.window or nil
+	if mode == 'box' and type(w) == 'table' then
+		px, py = px + w[1], py + w[2]
+	end
 	if type(w) == 'table' and w[1] ~= w[3] then
 		-- Both corners from x, y; the engine takes x1, y1, x2, y2.
-		textImgSetWindow(t.ti, x + w[1], y + w[2], x + w[3], y + w[4])
+		if mode == 'wrap' then
+			textImgSetWindow(t.ti, x + w[1], y + w[2], x + w[3], y + w[4])
+		end
 		-- The room from the text's position to the window's edges, by alignment.
 		local left, right = px - (x + w[1]), x + w[3] - px
 		local width = (t.align == 0 and math.min(left, right) * 2) or (t.align < 0 and left) or right
@@ -913,6 +919,7 @@ local function f_uiDefaults(ui)
 		end
 		v[1].source = src
 	end
+	f_defaults(f_node(ui, 'textbox', 'text'), {drawspeed = 0})
 	f_defaults(f_node(ui, 'hint'), {pos = {cx, ly - 40}})
 	f_defaults(f_node(ui, 'hint', 'text'), {window = {0, 0, 0, 0}})
 	f_defaults(f_node(ui, 'demo'), {pos = {cx, 80}})
@@ -943,16 +950,20 @@ local function f_uiDefaults(ui)
 	}) do
 		f_defaults(t[1], {offset = {0, 0}, font = {-1}, scale = {1, 1}, text = t[2], layerno = t[3]})
 	end
-	-- The recording label takes what it leaves out from the demo label, except its strings.
+	-- The recording label and countdown take what they leave out from the demo label, except their strings.
 	local rec = f_node(ui, 'record')
 	if rec.pos == nil and rec.anchor == nil then
 		rec.anchor = ui.demo.anchor
 	end
 	f_defaults(rec, {pos = ui.demo.pos})
+	local count = f_defaults(f_node(ui, 'recordcountdown'), {pos = {cx, cy}})
+	f_defaults(f_node(count, 'text'), {text = 'Recording in %s', offset = {0, 0}})
 	f_defaults(f_node(rec, 'text'), {text = 'REC %s', dummy = 'REC DUMMY %s',
 		wait = 'REC - waiting for input (pause to stop)', dummywait = 'REC DUMMY - waiting for input (pause to stop)'})
 	for k, v in pairs(ui.demo.text) do
-		if rec.text[k] == nil and k ~= 'text' and k ~= 'TextData' then rec.text[k] = v end
+		for _, node in ipairs({rec.text, count.text}) do
+			if node[k] == nil and k ~= 'text' and k ~= 'TextData' then node[k] = v end
+		end
 	end
 end
 
@@ -967,7 +978,7 @@ local function f_uiAnchors(ui)
 	local factors = {}
 	for _, path in ipairs({
 		{'counter'}, {'totaltimer'}, {'currenttimer'}, {'repcounter'}, {'steprepcounter'}, {'reset', 'text'}, {'success'},
-		{'allclear'}, {'textbox'}, {'menu'}, {'record'},
+		{'allclear'}, {'textbox'}, {'menu'}, {'record'}, {'recordcountdown'},
 		{'instructions'}, {'hint'}, {'demo'}, {'demoprompt'}, {'demoonlyprompt'},
 		{'title', 'vertical'}, {'steps', 'vertical'}, {'title', 'horizontal'}, {'steps', 'horizontal'},
 	}) do
@@ -2039,6 +2050,10 @@ local function f_beginLesson()
 	local d = dojo.data
 	local index = d.currentlesson
 	local lesson = d.lessons[index]
+	-- A take's countdown holds the lesson, so the dummy starts as it ends.
+	if dojo.rec ~= nil and dojo.rec.left > 0 then
+		return false
+	end
 	-- A demo waits for both characters to stand, or demoSettleMax frames.
 	local dm = dojo.demo
 	if dm ~= nil and dm.phase == 'waiting' and dm.wait < dojo.demoSettleMax then
@@ -2145,7 +2160,10 @@ local function f_drawHUD(ct)
 			rep.pos[1], rep.pos[2])
 	end
 	local dm, dp = ui.demo, ui.demoprompt
-	if dojo.rec ~= nil then
+	if dojo.rec ~= nil and dojo.rec.left > 0 then
+		local rc = ui.recordcountdown
+		f_drawText(rc.text, (rc.text.text:gsub('%%s', tostring(math.ceil(dojo.rec.left / 60)))), rc.pos[1], rc.pos[2])
+	elseif dojo.rec ~= nil then
 		local r, t = ui.record, ui.record.text
 		local label
 		if dojo.rec.phase == 'recording' then
@@ -2203,9 +2221,19 @@ local function f_drawHUD(ct)
 		-- The text and portrait sit from the corner of the overlay's window.
 		local cx, cy = tb.pos[1] + tb.overlay.window[1], tb.pos[2] + tb.overlay.window[2]
 		local str = lesson.textbox
-		f_drawText(tb.text, string.format(str, main.f_countSubstring(str, '_')),
-			math.floor(cx + tb.text.window[1] + tb.text.offset[1]),
-			math.floor(cy + tb.text.window[2] + tb.text.offset[2]), 'exact')
+		str = string.format(str, main.f_countSubstring(str, '_'))
+		-- Type it out at drawspeed frames per character when the lesson comes up, not on each retry.
+		if tb.typing == nil or tb.typing.lesson ~= ct then
+			tb.typing = {lesson = ct, ticks = 0}
+		end
+		local shown
+		if tb.text.drawspeed > 0 then
+			shown = math.min(#str, math.floor(tb.typing.ticks / tb.text.drawspeed) + 1)
+		end
+		if not paused() then
+			tb.typing.ticks = tb.typing.ticks + 1
+		end
+		f_drawText(tb.text, str, math.floor(cx), math.floor(cy), 'box', shown)
 		-- Portrait: Dojo's sprite (system), P1's (char) or P2's (dummy); cleared at round start.
 		local por = tb.portrait
 		if por.AnimData == nil then
@@ -2937,14 +2965,14 @@ function dojo.f_matchLoop()
 	-- Lay the canvas out for the current aspect; no-op once settled.
 	dojo.f_syncAspect()
 	dojo.f_listClosedCheck()
-	-- Drop the shield once no demo runs and the press is released. Demonstrations-only keeps it all match,
-	-- the pages and list reading P1 through the watcher; with no watcher they need P1 back.
+	-- Drop the shield once no demo or take's countdown runs and the press is released. Demonstrations-only
+	-- keeps it all match, the pages and list reading P1 through the watcher; with no watcher they need P1 back.
 	if dojo.shield ~= nil then
 		if paused() then
 			dojo.shield.released = false
 		end
-		if dojo.demo == nil and not dojo.f_shieldHeld() and (not dojo.demoOnly or (dojo.shield.watcher == nil
-			and (dojo.pages ~= nil or (dojo.select ~= nil and dojo.select.open)))) then
+		if dojo.demo == nil and (dojo.rec == nil or dojo.rec.lead == 0) and not dojo.f_shieldHeld()
+			and (not dojo.demoOnly or (dojo.shield.watcher == nil and (dojo.pages ~= nil or (dojo.select ~= nil and dojo.select.open)))) then
 			dojo.f_shieldOff()
 		end
 	end
@@ -2977,6 +3005,7 @@ function dojo.f_matchLoop()
 		dojo.p2selref = nil
 		-- The textbox portrait is P1's or P2's; the next round may have someone else.
 		dojo.ui.textbox.portrait.AnimData = nil
+		dojo.ui.textbox.typing = nil
 		lessonsExist = dojo.f_lessonsFor(start.f_getCharData(start.p[1].t_selected[1].ref), true)
 		-- Demonstrations-only: shield P1 from the first frame. Characters that buffer commands
 		-- (sf3_ken) act on presses made while they had no control as soon as it comes back.
@@ -3085,7 +3114,9 @@ function dojo.f_matchLoop()
 
 	-- The lesson, step and microstep this frame draws and judges.
 	local ct, cts, ctms = d.currentlesson, d.currentlessonstep, d.currentlessonmicrostep
-	if d.active and ct <= #d.lessons and dojo.draw.success == 0 then
+	-- A take's countdown shows the lesson it is about to record.
+	local counting = dojo.rec ~= nil and dojo.rec.left > 0 and dojo.draw.fade == 0
+	if (d.active or counting) and ct <= #d.lessons and dojo.draw.success == 0 then
 		f_drawHUD(ct)
 		f_drawSteps(ct, cts)
 	elseif d.active and ct > #d.lessons then
@@ -4327,30 +4358,49 @@ local function f_scriptText(frames)
 	return table.concat(out, ', ')
 end
 
--- pn 1 records P1, pn 2 the dummy; a dummy take swaps controllers until it ends.
+-- Frames the countdown before a take lasts (3, 2, 1).
+dojo.recordCountdown = 180
+-- Script inputs set in one frame reach a character's commands two frames later, so a take samples its
+-- first frame that long after the dummy starts; played back, both then line up as they were recorded.
+dojo.recordLead = 2
+
+-- pn 1 records P1, pn 2 the dummy. The lesson restarts and, with the pair in place, counts down; then the
+-- dummy starts and the take begins. A dummy take swaps controllers from there on. False if it can't start.
 function dojo.f_startRecording(pn)
 	pn = pn or 1
 	dojo.f_cancelRecording()
-	-- 'armed' until all buttons are let go, so the menu press isn't recorded
-	dojo.rec = {frames = {}, phase = 'armed', pn = pn}
-	if pn == 2 then
-		local ok1, r1 = pcall(getRemapInput, 1)
-		local ok2, r2 = pcall(getRemapInput, 2)
-		if ok1 and ok2 then
-			dojo.rec.remap = {r1, r2}
-			pcall(remapInput, 1, r2)
-			pcall(remapInput, 2, r1)
-		end
-		dojo.f_stopScript(2)
-		dojo.f_dummyIdle()
+	if dojo.data == nil or #dojo.data.lessons == 0 then
+		return false
 	end
+	local ct = math.min(dojo.data.currentlesson, #dojo.data.lessons)
+	if dojo.f_gotoLesson(ct, false, true) then
+		return false
+	end
+	local lesson = dojo.data.lessons[ct]
+	lesson.pagesSeen, lesson.demoSeen = true, true
+	-- Against a dummy that acts, the wait before P1's first input is part of the timing and is kept.
+	local acts = lesson.dummyscript ~= '' or dojo.t_jumpModes[lesson.dummymode]
+		or (lesson.buttonjam ~= nil and lesson.buttonjam ~= 'none')
+	-- left: countdown frames to go; lead: frames from the dummy's start to the take's; live: once unpaused.
+	dojo.rec = {frames = {}, phase = (pn == 1 and acts) and 'recording' or 'waiting', pn = pn,
+		left = dojo.recordCountdown, lead = dojo.recordLead, settle = 0, live = false}
+	-- P1's input goes until the take begins; the dummy is still until the countdown is over.
+	dojo.f_shieldOn()
+	dojo.f_dummyIdle(true)
+	return true
 end
 
 -- Drop a take without printing it, giving the controllers back.
 function dojo.f_cancelRecording()
 	local rec = dojo.rec
 	dojo.rec = nil
-	if rec ~= nil and rec.remap ~= nil then
+	if rec == nil then
+		return
+	end
+	if rec.lead > 0 then
+		dojo.f_shieldOff()
+	end
+	if rec.remap ~= nil then
 		pcall(remapInput, 1, rec.remap[1])
 		pcall(remapInput, 2, rec.remap[2])
 	end
@@ -4393,33 +4443,59 @@ function dojo.f_recordTick()
 		return
 	end
 	if paused() then
-		-- Past the arming pause, any pause ends the take.
-		if rec.phase ~= 'armed' then
+		-- Past the pause it was started from, any pause ends the take.
+		if rec.live then
 			dojo.f_finishRecording()
+		end
+		return
+	end
+	rec.live = true
+	if rec.left > 0 then
+		-- Count down once the fade is over and both stand (or demoSettleMax); f_beginLesson waits for it.
+		if dojo.draw.fade == 0 then
+			player(2)
+			local idle = stateNo() == 0
+			player(1)
+			idle = idle and stateNo() == 0
+			if rec.left < dojo.recordCountdown or idle or rec.settle >= dojo.demoSettleMax then
+				rec.left = rec.left - 1
+			else
+				rec.settle = rec.settle + 1
+			end
+		end
+		return
+	elseif rec.lead > 0 then
+		-- The dummy has started: hand the controller over in time for the take's first frame.
+		rec.lead = rec.lead - 1
+		if rec.lead == 0 then
+			dojo.f_shieldOff()
+			if rec.pn == 2 then
+				local ok1, r1 = pcall(getRemapInput, 1)
+				local ok2, r2 = pcall(getRemapInput, 2)
+				if ok1 and ok2 then
+					rec.remap = {r1, r2}
+					pcall(remapInput, 1, r2)
+					pcall(remapInput, 2, r1)
+				end
+			end
 		end
 		return
 	end
 	-- What the recorded side holds this frame.
 	player(rec.pn)
-	local set, any = {}, false
+	local set = {}
 	for _, k in ipairs(dojo.t_scriptInputs) do
 		local ok, t = pcall(inputTime, k)
 		if ok and type(t) == 'number' and t > 0 then
-			set[k], any = true, true
+			set[k] = true
 		end
 	end
 	player(1)
-	if rec.phase == 'armed' then
-		if not any then
-			rec.phase = 'waiting'
-		end
-	elseif rec.phase == 'waiting' then
-		-- the take starts with the first input, not with dead air
-		if any then
-			rec.phase = 'recording'
-			rec.frames[1] = set
-		end
-	else
+	-- With no acting dummy to keep time with, the take starts with the first input, not with dead air.
+	if rec.phase == 'waiting' and next(set) ~= nil then
+		rec.phase = 'recording'
+	end
+	if rec.phase == 'recording' then
 		rec.frames[#rec.frames + 1] = set
 		if #rec.frames >= dojo.scriptMaxFrames then
 			dojo.f_finishRecording()
@@ -4736,9 +4812,12 @@ end
 for name, pn in pairs({tutorialrecord = 1, tutorialrecorddummy = 2}) do
 	menu.t_itemname[name] = function(t, item, cursorPosY, moveTxt, sec)
 		if getInput(-1, sec.menu.done.key) and dojo.recordEnabled and dojo.data ~= nil and dojo.demo == nil then
-			sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
-			dojo.f_startRecording(pn)
-			f_leavePause()
+			if dojo.f_startRecording(pn) then
+				sndPlay(motif.Snd, sec.cursor.done.snd[1], sec.cursor.done.snd[2])
+				f_leavePause()
+			else
+				sndPlay(motif.Snd, sec.cancel.snd[1], sec.cancel.snd[2])
+			end
 		end
 		return true
 	end
